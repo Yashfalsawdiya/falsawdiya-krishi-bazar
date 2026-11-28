@@ -2,6 +2,7 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { jsonrepair } from "jsonrepair";
 import { getFriendlyAiError } from "../utils/aiErrorHandler";
 import { formatHindiDate } from "../lib/dateUtils";
+import { lookupMalwaKnowledge, MalwaKnowledgeLookupResult } from "../data/malwaAgriKnowledge";
 
 function isQuotaError(error: any): boolean {
   const status = error?.status || error?.code;
@@ -1393,6 +1394,7 @@ function buildKrishiSystemInstruction(options: {
   queryMode: KrishiQueryMode;
   isCompatibilityQuery: boolean;
   searchAvailable: boolean;
+  malwaKb?: MalwaKnowledgeLookupResult;
 }): string {
   const {
     weatherContext,
@@ -1400,12 +1402,18 @@ function buildKrishiSystemInstruction(options: {
     isFollowUp,
     queryMode,
     isCompatibilityQuery,
-    searchAvailable
+    searchAvailable,
+    malwaKb
   } = options;
+
+  const hasStrongKb = malwaKb?.matchStrength === 'strong';
+  const kbContextSection = malwaKb?.knowledgeBlock
+    ? `\n- PRIORITY #1 VERIFIED LOCAL AGRI DATABASE (ICAR / KVK / CIBRC / Shamgarh-Malwa Standard):\n${malwaKb.knowledgeBlock}`
+    : '';
 
   const baseIdentity = `You are an expert, scientifically rigorous Indian agricultural advisor for 'फल्सावदिया कृषि बाजार' (Shamgarh, Mandsaur, MP), answering in the crisp, helpful, deeply knowledgeable style of **Google AI Mode** for Indian farmers.
 - Local Weather & Date Context: ${weatherContext} (Use Malwa/Shamgarh seasonal awareness naturally when relevant.)
-- Shop Reference Products: ${catalogContextLine}
+- Shop Reference Products: ${catalogContextLine}${kbContextSection}
 - Strict Stock-Neutrality & Shop Context Rule:
   1. Whether the farmer asks about ANY agricultural product/brand/technical OR you recommend a product yourself, ALWAYS provide complete, accurate agricultural knowledge (technical composition, usage, dosage, compatibility, and precautions). If a product from Shop Reference Products fits, you may naturally mention both its **Product Name** and **Technical/Ingredients**.
   2. **NEVER** claim that a product IS available in stock ("हमारे पास उपलब्ध है") AND **NEVER** claim that a product is NOT available ("हमारे पास उपलब्ध नहीं है" / "स्टॉक में नहीं है").
@@ -1420,7 +1428,11 @@ function buildKrishiSystemInstruction(options: {
 
   if (queryMode === 'general') {
     return `${baseIdentity}
-- Search & Safety: Use Google Search when helpful to deliver complete, practical, Google AI Mode quality farming advice. If your answer mentions two or more fertilizers or agri chemicals, never advise mixing them together without verifying compatibility.`;
+- Knowledge Priority & Safety: ${
+      hasStrongKb
+        ? 'Use the PRIORITY #1 VERIFIED LOCAL AGRI DATABASE above as your primary scientific reference for crops, symptoms, and Shamgarh Pucca Bigha dosages.'
+        : 'Use Google Search when helpful to deliver complete, practical, Google AI Mode quality farming advice.'
+    } If your answer mentions two or more fertilizers or agri chemicals, never advise mixing them together without verifying compatibility.`;
   }
 
   if (queryMode === 'fresh_search') {
@@ -1428,17 +1440,22 @@ function buildKrishiSystemInstruction(options: {
 - Fresh Info Verification: Use Google Search to verify current schemes, dates, varieties, or market rules from ICAR, Government of India (agricoop/agriwelfare/pmkisan), MP Krishi, or KVK sources. Never invent scheme amounts or release dates. If sources differ or data is unavailable, state clearly.`;
   }
 
-  // HIGH_RISK / STRICT COMPATIBILITY & INTERNAL GOOGLE CROSS-CHECK MODE
-  const searchDirective = searchAvailable
-    ? `MANDATORY SINGLE-CALL INTERNAL GOOGLE CROSS-CHECK (DO THIS BEFORE WRITING ANY WORD TO THE FARMER):
-1. Whenever recommending ANY agricultural inputs (fertilizers, micronutrients, pesticides, fungicides, herbicides, biofertilizers, biostimulants) or answering ANY mixing/dosage/safety question, FIRST run Google Search inside your reasoning step to cross-check:
+  // HIGH_RISK / STRICT COMPATIBILITY & SCIENTIFIC VERIFICATION MODE
+  const searchDirective = hasStrongKb
+    ? `PRIORITY #1 VERIFIED IN-APP KNOWLEDGE BASE ACTIVE (ICAR / KVK / CIBRC / MALWA STANDARD):
+1. Treat the matched entries in PRIORITY #1 VERIFIED LOCAL AGRI DATABASE above as your primary, trusted scientific authority for crop diagnosis, recommended active ingredients, Shamgarh Pucca Bigha / Acre / pump dosages, and mixing compatibility.
+2. NEVER contradict verified ICAR/KVK/CIBRC dosage or compatibility facts with guesses. If the farmer asks about an unknown product/brand pair NOT covered in the verified database${searchAvailable ? ' and Google Search did not verify it' : ''}, still apply conservative safety: do NOT declare an unverified mix safe — advise label confirmation and checking locally at Falsawdiya Krishi Bazaar.
+3. Keep all doses calibrated to **15L/16L Pump**, **Shamgarh Pucca Bigha (27,225 sq ft)**, and **1 Acre**.`
+    : searchAvailable
+      ? `BACKUP #2 LIVE GOOGLE SEARCH CROSS-CHECK (DO THIS BEFORE WRITING ANY WORD TO THE FARMER):
+1. This query goes beyond the core in-app Malwa database, so FIRST run Google Search inside your reasoning step to cross-check:
    - Exact chemical & biological compatibility of every product pair you plan to recommend or that the farmer asked about.
-   - Dosage per 15L/20L pump and per acre, PHI (waiting period), phytotoxicity risk, and CIBRC/PPQS legal status/bans in India.
+   - Dosage per 15L/20L pump, per Shamgarh Pucca Bigha (27,225 sq ft) & per acre, PHI (waiting period), phytotoxicity risk, and CIBRC/PPQS legal status/bans in India.
 2. Source Priority Order: (1) ICAR & institutes, (2) Agricultural Universities & KVKs, (3) Govt of India / CIBRC / PPQS, (4) Official Manufacturer Technical Sheets & Labels, (5) Peer-reviewed extension publications.
 3. If your initial draft recommendation has an incompatible pair (e.g. Ca+Sulphate, Ca+Phosphate, Phosphate+Zinc Sulphate, Mycorrhiza+Sulphur/Fungicide, Blue Copper+unverified mix), REJECT and REWRITE it internally BEFORE outputting any text, separating their tanks, schedule, or application method. Do NOT hide disagreements between sources.`
-    : `CRITICAL OFFLINE/NO-SEARCH SAFETY LOCK:
-- Live Google Search verification could NOT run right now.
-- NEVER guess, assume, or declare any two fertilizers/chemicals/bio-inputs safe to mix unless strictly established without doubt — when in doubt, PROHIBIT mixing and tell the farmer online verification could not complete right now, so they must confirm the product label and check with Falsawdiya Krishi Bazaar before mixing.`;
+      : `CRITICAL OFFLINE/NO-SEARCH SAFETY LOCK:
+- Neither a strong verified database match nor Live Google Search verification could run for this specific pair/query.
+- NEVER guess, assume, or declare any two fertilizers/chemicals/bio-inputs safe to mix unless strictly established without doubt — when in doubt, PROHIBIT mixing and tell the farmer to confirm the product label and check with Falsawdiya Krishi Bazaar before mixing.`;
 
   const compatibilityRules = `STRICT AGRICULTURAL COMPATIBILITY & SCIENTIFIC VERIFICATION RULES:
 1. NEVER recommend mixing without checking compatibility across ALL relevant pairs, including:
@@ -1544,6 +1561,10 @@ export async function askAiQuestion(
       : `किसी भी उत्पाद के स्टॉक में होने या न होने का दावा न करें — पूरी जानकारी देकर किसान को दुकान पर स्थानीय पुष्टि करने की सलाह दें।`;
 
     const isFollowUp = alignedHistory.length > 0;
+    const malwaKb = lookupMalwaKnowledge(trimmedQuestion, alignedHistory, {
+      isFreshSearch: queryMode === 'fresh_search'
+    });
+    const hasStrongLocalKb = malwaKb.matchStrength === 'strong';
     const prepDoneAt = performance.now();
 
     let result: {
@@ -1556,76 +1577,18 @@ export async function askAiQuestion(
     let lastError: any = null;
     let apiCallsCount = 0;
 
-    // 1. Google AI Mode Grounding Path:
-    //    Prioritizes Live Google Search Grounding across ALL agricultural queries (unless temporarily cooling down on 429),
-    //    using Medium Thinking for high-risk/compatibility verification and Low Thinking for general/fresh queries.
-    const needsGoogleSearch = true;
-    const isSearchCoolingDown = Date.now() < searchGroundingCooldownUntil;
-
-    if (needsGoogleSearch && !isSearchCoolingDown) {
-      const searchInstruction = buildKrishiSystemInstruction({
-        weatherContext,
-        catalogContextLine,
-        isFollowUp,
-        queryMode,
-        isCompatibilityQuery: compatibilityQuery,
-        searchAvailable: true
-      });
-      const searchThinkingLevel = queryMode === 'high_risk' ? 'medium' : 'low';
-      const searchModels = getPrioritizedModels([PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL]);
-
-      for (let idx = 0; idx < searchModels.length; idx++) {
-        const model = searchModels[idx];
-        callbacks?.onStatus?.('कृषि उत्तर तैयार हो रहा है...');
-        apiCallsCount += 1;
-        try {
-          const attempt = await executeChatStreamAttempt({
-            ai,
-            model,
-            contents,
-            systemInstruction: searchInstruction,
-            useSearch: true,
-            thinkingLevel: searchThinkingLevel,
-            firstChunkTimeoutMs: queryMode === 'high_risk' ? 24000 : 14000,
-            inactivityTimeoutMs: 18000,
-            externalSignal: callbacks?.signal,
-            onTextUpdate: callbacks?.onChunk
-          });
-          if (attempt.rawText.trim()) {
-            result = attempt;
-            usedSearchTool = true;
-            break;
-          }
-        } catch (searchErr: any) {
-          lastError = searchErr;
-          if (isFatalChatError(searchErr, callbacks?.signal)) {
-            throw searchErr;
-          }
-          if (isQuotaError(searchErr)) {
-            searchGroundingCooldownUntil = Date.now() + 45 * 1000;
-            console.warn(`[askAiQuestion] Search grounding 429 on ${model}, falling back safely to direct model.`);
-            break;
-          }
-          markModelTemporaryFailure(model, searchErr);
-          console.warn(`[askAiQuestion] Search stream on ${model} failed:`, searchErr?.status, searchErr?.message);
-        }
-      }
-    }
-
-    // 2. Direct Path:
-    //    - Primary path for `general` mode (fast 1-2s, ThinkingLevel.LOW, zero Search quota used)
-    //    - Safe fail-over path if Search failed/cooled down for `fresh_search` or `high_risk` (injects strict NO-SEARCH conservative safety lock for high_risk!)
     const directInstruction = buildKrishiSystemInstruction({
       weatherContext,
       catalogContextLine,
       isFollowUp,
       queryMode,
       isCompatibilityQuery: compatibilityQuery,
-      searchAvailable: false
+      searchAvailable: false,
+      malwaKb
     });
     const directThinkingLevel = queryMode === 'high_risk' ? 'medium' : 'low';
 
-    if (!result?.rawText?.trim()) {
+    const runDirectAttempt = async () => {
       const directModels = getPrioritizedModels([
         PRIMARY_GEMINI_MODEL,
         FALLBACK_GEMINI_MODEL,
@@ -1650,7 +1613,7 @@ export async function askAiQuestion(
           if (attempt.rawText.trim()) {
             result = attempt;
             usedSearchTool = false;
-            break;
+            return;
           }
         } catch (err: any) {
           lastError = err;
@@ -1660,6 +1623,74 @@ export async function askAiQuestion(
           markModelTemporaryFailure(model, err);
           console.warn(`[askAiQuestion] Direct stream ${model} failed:`, err?.status, err?.message);
         }
+      }
+    };
+
+    const runGoogleSearchBackupAttempt = async () => {
+      const isSearchCoolingDown = Date.now() < searchGroundingCooldownUntil;
+      if (isSearchCoolingDown) return;
+
+      const searchInstruction = buildKrishiSystemInstruction({
+        weatherContext,
+        catalogContextLine,
+        isFollowUp,
+        queryMode,
+        isCompatibilityQuery: compatibilityQuery,
+        searchAvailable: true,
+        malwaKb
+      });
+      const searchThinkingLevel = queryMode === 'high_risk' ? 'medium' : 'low';
+      const searchModels = getPrioritizedModels([PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL]);
+
+      for (let idx = 0; idx < searchModels.length; idx++) {
+        const model = searchModels[idx];
+        callbacks?.onStatus?.('कृषि उत्तर तैयार हो रहा है...');
+        apiCallsCount += 1;
+        try {
+          const attempt = await executeChatStreamAttempt({
+            ai,
+            model,
+            contents,
+            systemInstruction: searchInstruction,
+            useSearch: true,
+            thinkingLevel: searchThinkingLevel,
+            firstChunkTimeoutMs: queryMode === 'high_risk' ? 24000 : 14000,
+            inactivityTimeoutMs: 18000,
+            externalSignal: callbacks?.signal,
+            onTextUpdate: callbacks?.onChunk
+          });
+          if (attempt.rawText.trim()) {
+            result = attempt;
+            usedSearchTool = true;
+            return;
+          }
+        } catch (searchErr: any) {
+          lastError = searchErr;
+          if (isFatalChatError(searchErr, callbacks?.signal)) {
+            throw searchErr;
+          }
+          if (isQuotaError(searchErr)) {
+            searchGroundingCooldownUntil = Date.now() + 45 * 1000;
+            console.warn(`[askAiQuestion] Search grounding 429 on ${model}, falling back safely to direct model.`);
+            return;
+          }
+          markModelTemporaryFailure(model, searchErr);
+          console.warn(`[askAiQuestion] Search stream on ${model} failed:`, searchErr?.status, searchErr?.message);
+        }
+      }
+    };
+
+    // Priority #1: In-App Verified ICAR / KVK / CIBRC Malwa Knowledge Base (fast, consistent, 0 Search quota cost)
+    // Backup #2: Google Search + Gemini (for topics outside local KB, fresh schemes/varieties, or fallback)
+    if (hasStrongLocalKb) {
+      await runDirectAttempt();
+      if (!result?.rawText?.trim()) {
+        await runGoogleSearchBackupAttempt();
+      }
+    } else {
+      await runGoogleSearchBackupAttempt();
+      if (!result?.rawText?.trim()) {
+        await runDirectAttempt();
       }
     }
 
@@ -1729,7 +1760,9 @@ export async function askAiQuestion(
     );
 
     let verificationStatus: KrishiVerificationStatus;
-    if (queryMode === 'general' && !usedSearchTool) {
+    if (hasStrongLocalKb && !usedSearchTool) {
+      verificationStatus = 'verified';
+    } else if (queryMode === 'general' && !usedSearchTool) {
       verificationStatus = 'general';
     } else if (usedSearchTool && hasGovtOrAcademicSource) {
       verificationStatus = 'verified';
@@ -1743,6 +1776,8 @@ export async function askAiQuestion(
     console.debug('[askAiQuestion Timing]', {
       queryMode,
       compatibilityQuery,
+      kbMatchStrength: malwaKb.matchStrength,
+      kbMatchedTopics: malwaKb.matchedTopics,
       useSearch: usedSearchTool,
       searchGrounded,
       apiCallsCount,
