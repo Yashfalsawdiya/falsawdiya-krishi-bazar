@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { motion } from 'motion/react';
 import { useAppContext } from '../context/AppContext';
 import { useCart } from '../context/CartContext';
-import { CloudSun, ArrowRight, Phone, ShoppingBag, Sprout, Youtube, Play, ExternalLink, Loader2, Calendar, MapPin, TrendingUp, Landmark, Key, Sparkles, Send, Tag, X as CloseIcon, BookOpen, Info, ChevronRight, ChevronLeft, ShieldCheck, FileText, RotateCcw, AlertTriangle, PhoneCall, ShieldAlert, EyeOff, Award, Facebook, Instagram, Plus, MessageCircle, Wheat, Copy, Check, Store, Clock } from 'lucide-react';
+import { CloudSun, ArrowRight, Phone, ShoppingBag, Sprout, Youtube, Play, ExternalLink, Loader2, Calendar, MapPin, TrendingUp, Landmark, Key, Sparkles, Send, Tag, X as CloseIcon, Info, ChevronRight, ChevronLeft, FileText, RotateCcw, AlertTriangle, PhoneCall, ShieldAlert, EyeOff, Award, Facebook, Instagram, Plus, MessageCircle, Wheat, Copy, Check, Store, Clock } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import useEmblaCarousel from 'embla-carousel-react';
 import Autoplay from 'embla-carousel-autoplay';
@@ -1726,90 +1726,21 @@ const Home: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Verified / Partial / Unverified / General Status & Grounding Sources */}
-                      {!msg.isStreaming && msg.verificationStatus === 'verified' && (
-                        <div className="pt-2.5 border-t border-[#E2DCD0] space-y-2">
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
-                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span>विश्वसनीय व आधिकारिक स्रोतों से सत्यापित</span>
-                          </div>
-
-                          {msg.sources && msg.sources.length > 0 && (
-                            <div className="space-y-1.5">
-                              <p className="text-[10px] font-bold text-[#5C4938] uppercase tracking-wider flex items-center gap-1">
-                                <BookOpen className="w-3 h-3 text-[#2D5A27]" />
-                                <span>संदर्भ स्रोत (Sources)</span>
-                              </p>
-                              <div className="flex flex-wrap gap-1.5">
-                                {msg.sources.map((src, sIdx) => (
-                                  <a
-                                    key={`${src.uri}_${sIdx}`}
-                                    href={src.uri}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 border border-[#DED6C8] text-[10px] font-semibold text-[#2D5A27] transition-colors max-w-full"
-                                  >
-                                    <span className="truncate max-w-[190px]">{src.title}</span>
-                                    {src.trustLevel === 'govt_official' && (
-                                      <span className="px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold shrink-0">
-                                        सरकारी
-                                      </span>
-                                    )}
-                                    <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" />
-                                  </a>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          <p className="text-[10.5px] leading-relaxed text-[#5C4938]/90 bg-[#F7F3EA] border border-[#E5DEC9] rounded-xl px-2.5 py-1.5">
-                            सावधानी सूचना: यह जानकारी डिजिटल स्रोतों पर आधारित है। दवा, खाद या मिश्रण के उपयोग से पहले प्रोडक्ट लेबल और फल्सावदिया कृषि बाजार (डिंपल चौराहा, शामगढ़) पर सही मात्रा व उपयोग की पुष्टि ज़रूर कर लें।
-                          </p>
-                        </div>
-                      )}
-
-                      {!msg.isStreaming && msg.verificationStatus === 'general' && (
-                        <div className="pt-2.5 border-t border-[#E2DCD0]">
-                          <p className="text-[10.5px] leading-relaxed text-[#5C4938]/90 bg-[#F7F3EA] border border-[#E5DEC9] rounded-xl px-2.5 py-1.5">
-                            सामान्य कृषि सूचना (आधिकारिक लाइव सत्यापन नहीं): किसी भी दवा, खाद या मिश्रण के उपयोग से पहले प्रोडक्ट लेबल अथवा फल्सावदिया कृषि बाजार (डिंपल चौराहा, शामगढ़) पर पुष्टि ज़रूर कर लें।
-                          </p>
-                        </div>
-                      )}
-
-                      {!msg.isStreaming && (msg.verificationStatus === 'unverified' || msg.verificationStatus === 'partial') && (
-                        <div className="pt-2.5 border-t border-[#E2DCD0] space-y-2">
-                          <div className="bg-amber-50 border border-amber-200/90 rounded-xl p-2.5 text-[11px] text-amber-900 space-y-1">
-                            <div className="flex items-center gap-1.5 font-bold text-amber-800">
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              <span>
-                                {msg.verificationStatus === 'partial'
-                                  ? 'आंशिक सत्यापन सूचना (कृपया लेबल व दुकान से पुष्टि करें)'
-                                  : 'सत्यापन सूचना (ऑनलाइन आधिकारिक सत्यापन उपलब्ध नहीं)'}
-                              </span>
-                            </div>
-                            <p className="text-[10.5px] leading-relaxed text-amber-900/90">
-                              {msg.verificationStatus === 'partial'
-                                ? 'यह जानकारी सामान्य वेब स्रोतों पर आधारित है, सरकारी या कंपनी के आधिकारिक दस्तावेज़ से पूर्ण सत्यापन नहीं हुआ है। कृपया उपयोग या किसी मिश्रण से पहले प्रोडक्ट लेबल और फल्सावदिया कृषि बाजार (डिंपल चौराहा, शामगढ़) पर आकर सही जानकारी की पुष्टि ज़रूर कर लें।'
-                                : 'यह जानकारी अभी लाइव आधिकारिक स्रोतों से पूरी तरह सत्यापित नहीं हो पाई है। कृपया दवा, बीज या खाद के उपयोग अथवा किसी भी मिश्रण से पहले प्रोडक्ट लेबल तथा फल्सावदिया कृषि बाजार (डिंपल चौराहा, शामगढ़) पर आकर सही जानकारी की पुष्टि और सत्यापन ज़रूर कर लें।'}
+                      {/* Single Uniform Farmer Notice at the end of every AI response */}
+                      {!msg.isStreaming && (
+                        <div className="pt-3 border-t border-[#E2DCD0]">
+                          <div className="bg-amber-50/80 border border-amber-200/90 rounded-xl p-3 space-y-1.5">
+                            <h4 className="flex items-center gap-1.5 text-[11.5px] font-bold text-[#78350F]">
+                              <Info className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                              <span>किसानों के लिए जरूरी सूचना</span>
+                            </h4>
+                            <p className="text-[11px] leading-relaxed text-[#451A03]/90">
+                              यह जानकारी आपकी खेती में मदद के लिए दी गई है। खाद, उर्वरक और कीटनाशकों का उपयोग करने से पहले उत्पाद के पैकेट पर दिए गए निर्देश, मात्रा और सावधानियाँ जरूर पढ़ें। दो या दो से अधिक खाद अथवा दवाइयों को आपस में मिलाने से पहले उनकी अनुकूलता (Compatibility) की पुष्टि करें। गलत मिश्रण से खाद या दवा का असर कम हो सकता है और फसल को नुकसान भी पहुँच सकता है।
+                            </p>
+                            <p className="text-[11px] leading-relaxed font-semibold text-[#78350F]">
+                              किसी भी सलाह पर अमल करने से पहले फल्सावदिया कृषि बाजार पर आकर सही जानकारी ज़रूर लें।
                             </p>
                           </div>
-
-                          {msg.sources && msg.sources.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {msg.sources.map((src, sIdx) => (
-                                <a
-                                  key={`${src.uri}_${sIdx}`}
-                                  href={src.uri}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-amber-50 border border-[#DED6C8] text-[10px] font-medium text-[#5C4938] transition-colors max-w-full"
-                                >
-                                  <span className="truncate max-w-[180px]">{src.title}</span>
-                                  <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
-                                </a>
-                              ))}
-                            </div>
-                          )}
                         </div>
                       )}
                     </motion.div>
@@ -1861,9 +1792,6 @@ const Home: React.FC = () => {
                     <Send className="w-5 h-5" />
                   </button>
                 </div>
-                <p className="text-[9px] text-gray-400 text-center mt-3">
-                  AI द्वारा दी गई सलाह सामान्य जानकारी के लिए है।
-                </p>
               </div>
             </motion.div>
           </>
