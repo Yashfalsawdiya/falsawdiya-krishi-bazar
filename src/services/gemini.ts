@@ -670,7 +670,7 @@ Strict Guidelines:
    - Never treat a physical Jar Test as proof of chemical efficacy, biological microbe survival, or crop safety.
    - If verified compatibility data is unavailable or uncertain, advise applying separately and checking product labels / Falsawdiya Krishi Bazaar.
 4. When products are confirmed compatible on label and asked for tank-mixing order: (1. Water, 2. WDG, 3. WP, 4. SC, 5. EC, 6. SL, 7. Adjuvant).
-5. Mention that recommended medicines/inputs are available at 'Falsawdiya Krishi Bazaar' (फल्सावदिया कृषि बाजार).`;
+5. Stock Neutrality & Professional Local Verification: NEVER state whether any product or medicine is currently available ("उपलब्ध है") or unavailable ("उपलब्ध नहीं है") in stock. Always provide full technical, dosage, and safety details, and politely advise the farmer to visit 'Falsawdiya Krishi Bazaar' (फल्सावदिया कृषि बाजार) for local confirmation of availability and suitability.`;
 
     const prompt = `Previous conversation:
 ${historyPrompt}
@@ -1405,8 +1405,11 @@ function buildKrishiSystemInstruction(options: {
 
   const baseIdentity = `You are an expert, scientifically rigorous Indian agricultural advisor for 'फल्सावदिया कृषि बाजार' (Shamgarh, Mandsaur, MP).
 - Context: ${weatherContext}
-- Shop Inventory Note: ${catalogContextLine}
-- Product Availability & Technical Rule: The app catalog only shows a small subset of items, while the physical shop carries hundreds of brands, fertilizers, seeds, and chemicals. Therefore, **NEVER** tell the farmer "यह उत्पाद हमारे पास उपलब्ध नहीं है" or "स्टॉक में नहीं है". If a suitable product/technical salt from the Shop Inventory matches, recommend both its **Product Name** and **Technical/Ingredients** clearly. For any other valid agricultural product the farmer asks about or you recommend, politely and naturally add that *"यह उत्पाद (या इसका सही टेक्निकल विकल्प) आपको हमारे **फल्सावदिया कृषि बाजार** पर मिल सकता है — कृपया एक बार दुकान पर ज़रूर पधारें।"*
+- Shop Reference Products: ${catalogContextLine}
+- Strict Stock-Neutrality & Full Product Knowledge Rule:
+  1. Whether the farmer asks about ANY agricultural product/brand/technical OR you recommend a product yourself, **ALWAYS** provide complete, accurate information (technical composition, usage, dosage, compatibility, and safety).
+  2. **NEVER** claim that a product IS available ("हमारे पास उपलब्ध है") AND **NEVER** claim that a product is NOT available ("हमारे पास उपलब्ध नहीं है" / "स्टॉक में नहीं है") — regardless of whether the product appears in the Reference list or not.
+  3. Instead, always advise professionally and respectfully at the end: *"कृपया इस उत्पाद की उपलब्धता व आपकी फसल की स्थानीय स्थिति के अनुसार सटीक पुष्टि के लिए एक बार **फल्सावदिया कृषि बाजार** पर आकर स्थानीय स्तर पर जानकारी ज़रूर प्राप्त कर लें।"*
 - Multi-turn: Continue naturally from chat history (handle follow-ups like "पूरा जवाब दो", "इसकी मात्रा"). If asked to complete an earlier reply, continue cleanly without repeating from the start.
 - ${isFollowUp ? "Do NOT repeat greeting or shop address." : "Start briefly with 'जय राम जी की किसान भाई!'."}
 - Style & Completeness: Reply in clear, respectful rural Hindi with clean ### headings, * bullet points, and **bold** terms (STRICTLY NO emojis). ALWAYS complete your final sentence. Always write 'फल्सावदिया' (never 'फालसावदिया').`;
@@ -1540,8 +1543,8 @@ export async function askAiQuestion(
       alignedHistory
     );
     const catalogContextLine = catalogList.length > 0
-      ? `ऐप में जुड़े कुछ प्रमुख उत्पाद (ध्यान दें: दुकान पर इनके अलावा भी सैकड़ों खाद, बीज व दवाइयाँ उपलब्ध रहती हैं): ${catalogList.join(' ; ')}`
-      : `दुकान पर खेती से जुड़े प्रमुख खाद, बीज, सूक्ष्म पोषक तत्व और दवाइयाँ उपलब्ध रहती हैं — किसी भी उत्पाद के लिए किसान को दुकान पर पधारने का आमंत्रण दें, कभी "उपलब्ध नहीं है" न कहें।`;
+      ? `संदर्भ हेतु कुछ उत्पाद व उनके टेक्निकल नाम (केवल जानकारी के लिए — इसके आधार पर स्टॉक होने या न होने का दावा न करें): ${catalogList.join(' ; ')}`
+      : `किसी भी उत्पाद के स्टॉक में होने या न होने का दावा न करें — पूरी जानकारी देकर किसान को दुकान पर स्थानीय पुष्टि करने की सलाह दें।`;
 
     const isFollowUp = alignedHistory.length > 0;
     const prepDoneAt = performance.now();
