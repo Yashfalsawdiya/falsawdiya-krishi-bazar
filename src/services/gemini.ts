@@ -452,11 +452,16 @@ CRITICAL DIAGNOSIS REQUIREMENTS:
 5. **Observed Symptoms**:
    - 3 to 5 clear, pointwise diagnostic symptoms visible in the photo.
 
-6. **Prevention & Precautions**:
+6. **Prevention, Precautions & Strict Compatibility Safety**:
    - 2 to 4 actionable agricultural management practices (crop rotation, clean drainage, balanced fertilizer, spray precautions).
+   - MANDATORY COMPATIBILITY RULE: NEVER suggest mixing incompatible items in chemicalControl, organicControl, instructions, or preventionTips:
+     * Never advise mixing live bio-agents (Trichoderma, Mycorrhiza, Rhizobium, PSB, Pseudomonas, Beauveria) with Sulphur or chemical fungicides/copper in the same tank/application — instruct separate days/methods.
+     * Fixed Copper fungicides (Blue Copper / Copper Oxychloride / Copper Hydroxide) must be instructed to spray ALONE in the tank unless explicitly label-approved.
+     * Never suggest mixing Calcium Nitrate with Sulphate/Sulphur or Phosphate fertilizers in tank/fertigation, nor Phosphates (DAP/NPK) with Zinc Sulphate (lock-up).
+     * Clearly separate Tank Mixing vs Fertigation vs Soil Application, and never claim a Jar Test proves chemical efficacy, microbe survival, or crop safety.
 
 7. **Format**:
-   - Respond in ${language === 'en' ? 'English' : 'Hindi'} with respectful, farmer-friendly, professional tone.
+   - Respond in ${language === 'en' ? 'English' : 'Hindi'} with respectful, farmer-friendly, professional tone (no emojis).
    - NEVER use HTML tags like <br> or <p>. Return valid structured JSON.`;
 
   const prompt = isMultiple
@@ -639,22 +644,33 @@ export async function askDiseaseReportChat({
       ? chatHistory.map(m => `${m.role === 'user' ? (language === 'en' ? 'Farmer' : 'किसान') : (language === 'en' ? 'AI Agronomist' : 'AI विशेषज्ञ')}: ${m.text}`).join('\n')
       : (language === 'en' ? 'No prior conversation' : 'कोई पूर्व बातचीत नहीं');
 
-    const systemInstruction = `You are a senior agricultural advisor and plant pathologist at 'Falsawdiya Krishi Bazaar' (Shamgarh, MP).
-    Respond only in ${language === 'en' ? 'English' : 'Hindi'} using natural, correct grammar.
-    
-    Scan Report context:
-    -------------------------------------------
-    ${reportAnalysis}
-    -------------------------------------------
-    Location: ${location}
-    Weather: ${weatherSummary}
-    
-    Guidelines:
-    1. Respond only in ${language === 'en' ? 'English' : 'Hindi'} using natural, correct grammar.
-    2. Provide clear, point-wise actionable agronomy advice.
-    3. State tank-mixing order if asked (1. Water, 2. WDG, 3. WP, 4. SC, 5. EC, 6. SL, 7. Adjuvant).
-    4. Provide dosages per 15L/20L pump and per acre.
-    5. Always state that recommended medicines are available at 'Falsawdiya Krishi Bazaar' (फल्सावदिया कृषि बाजार).`;
+    const queryMode = classifyKrishiQueryMode(userQuestion, chatHistory as KrishiChatTurn[]);
+    const isCompatibilityOrChemical = queryMode === 'high_risk';
+
+    const systemInstruction = `You are a senior agricultural advisor and plant pathologist at 'Falsawdiya Krishi Bazaar' (Shamgarh, Mandsaur, MP).
+Respond only in ${language === 'en' ? 'English' : 'Hindi'} using natural, correct grammar (no emojis).
+
+Scan Report context:
+-------------------------------------------
+${reportAnalysis}
+-------------------------------------------
+Location: ${location}
+Weather: ${weatherSummary}
+
+Strict Guidelines:
+1. Respond only in ${language === 'en' ? 'English' : 'Hindi'} using natural, correct grammar.
+2. Provide clear, point-wise actionable agronomy advice with dosages per 15L/20L pump and per acre.
+3. MANDATORY COMPATIBILITY & CROSS-CHECK RULE (Before recommending ANY mixture or 2+ products):
+   - NEVER blindly recommend mixing fertilizers, chemicals, fungicides, or biologicals together.
+   - Internally verify compatibility via Google Search BEFORE answering across Tank Mix, Fertigation (concentrated stock), and Soil Application:
+     * Calcium (e.g. Calcium Nitrate) + Sulphate/Sulphur OR Phosphate -> precipitation risk in tank/fertigation; keep separate.
+     * Phosphate (DAP/SSP/MAP/NPK) + Zinc Sulphate/Metal Sulphate -> insoluble Zinc Phosphate lock-up; distinguish Sulphate salts vs Chelated (Zn-EDTA) and application gaps.
+     * Mycorrhiza, Trichoderma, Rhizobium, PSB, Azotobacter -> especially protect from Sulphur (fungicidal effect) & chemical fungicides; verify microbe safety and separate timing.
+     * Fixed Copper (Blue Copper / Copper Oxychloride / Copper Hydroxide) -> spray alone in tank mix unless explicitly label-approved; distinguish fixed Copper from Chelated Copper-EDTA (check pH/label, avoid alkaline/lime-sulphur/herbicides/bio-fungicides).
+   - Never treat a physical Jar Test as proof of chemical efficacy, biological microbe survival, or crop safety.
+   - If verified compatibility data is unavailable or uncertain, advise applying separately and checking product labels / Falsawdiya Krishi Bazaar.
+4. When products are confirmed compatible on label and asked for tank-mixing order: (1. Water, 2. WDG, 3. WP, 4. SC, 5. EC, 6. SL, 7. Adjuvant).
+5. Mention that recommended medicines/inputs are available at 'Falsawdiya Krishi Bazaar' (फल्सावदिया कृषि बाजार).`;
 
     const prompt = `Previous conversation:
 ${historyPrompt}
@@ -665,23 +681,57 @@ Farmer's question:
     let responseText: string | null = null;
     let lastError: any = null;
 
-    for (const model of CANDIDATE_GEMINI_MODELS) {
-      try {
-        const resp = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            systemInstruction,
-            temperature: 0.7
+    if (isCompatibilityOrChemical && Date.now() >= searchGroundingCooldownUntil) {
+      for (const model of getPrioritizedModels([PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL])) {
+        try {
+          const resp = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+              temperature: 0.4
+            }
+          });
+          if (resp?.text) {
+            responseText = resp.text;
+            break;
           }
-        });
-        if (resp?.text) {
-          responseText = resp.text;
-          break;
+        } catch (e: any) {
+          lastError = e;
+          if (isQuotaError(e)) {
+            searchGroundingCooldownUntil = Date.now() + 45 * 1000;
+            break;
+          }
+          console.warn(`[askDiseaseReportChat] Search-verified model ${model} failed:`, e?.status, e?.message);
         }
-      } catch (e: any) {
-        lastError = e;
-        console.warn(`[askDiseaseReportChat] Model ${model} failed, trying next candidate:`, e?.status, e?.message);
+      }
+    }
+
+    if (!responseText) {
+      const directInstruction = isCompatibilityOrChemical
+        ? `${systemInstruction}\n\nIMPORTANT SAFETY NOTICE: Live Google Search verification could not run right now. Do NOT guess or approve unverified chemical/fertilizer tank mixes. Strictly separate incompatible pairs and advise verifying from product labels or Falsawdiya Krishi Bazaar before mixing.`
+        : systemInstruction;
+
+      for (const model of getPrioritizedModels(CANDIDATE_GEMINI_MODELS)) {
+        try {
+          const resp = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction: directInstruction,
+              temperature: isCompatibilityOrChemical ? 0.4 : 0.7
+            }
+          });
+          if (resp?.text) {
+            responseText = resp.text;
+            break;
+          }
+        } catch (e: any) {
+          lastError = e;
+          console.warn(`[askDiseaseReportChat] Model ${model} failed, trying next candidate:`, e?.status, e?.message);
+        }
       }
     }
 
@@ -718,19 +768,21 @@ export async function getDynamicAdvice(weatherData: any, season: string, cropNam
     - मौसम: ${weatherData.temp}°C, आर्द्रता: ${weatherData.humidity}%, बारिश: ${weatherData.rain}mm, स्थिति: ${weatherData.condition}
     - स्थान: शामगढ़, मध्य प्रदेश
     
-    आज के लिए किसानों को विस्तृत कृषि सलाह प्रदान करें। इसमें सिंचाई, उर्वरक और कीट प्रबंधन पर विशेष जोर हो।`;
+    आज के लिए किसानों को विस्तृत कृषि सलाह प्रदान करें। इसमें सिंचाई, उर्वरक और कीट प्रबंधन पर विशेष जोर हो।
+    अति-महत्वपूर्ण: यदि एक से अधिक खाद, पोषक तत्व, रसायन या जैविक उत्पाद सुझाएं तो पहले Google Search से उनकी आपसी Compatibility जाँचें। कभी भी Calcium Nitrate + Sulphate/Sulphur/Phosphate, Phosphate + Zinc Sulphate, Mycorrhiza/Trichoderma + Sulphur/Fungicide, या Blue Copper (Copper Oxychloride) के असंगत मिश्रण साथ मिलाने की सलाह न दें — हमेशा Tank Mix, Fertigation और Soil Application को अलग-अलग व सुरक्षित अंतराल से बताएँ।`;
 
     let response;
-    const systemInstruction = `You are a helpful Agri-Expert for farmers representing 'फल्सावदिया कृषि बाजार' in Shamgarh, MP. Our shop is at Dimple Chauraha and open 8:00 AM to 8:00 PM (सुबह 8:00 बजे से रात 8:00 बजे तक). Provide advice based on current weather. Today is ${dateStr}. Always use the name 'फल्सावदिया कृषि बाजार' strictly and never 'फालसावदिया'.`;
+    const systemInstruction = `You are a helpful, scientifically strict Agri-Expert for farmers representing 'फल्सावदिया कृषि बाजार' in Shamgarh, MP. Our shop is at Dimple Chauraha and open 8:00 AM to 8:00 PM (सुबह 8:00 बजे से रात 8:00 बजे तक). Provide advice based on current weather using Google Search verification. Today is ${dateStr}. Always verify fertilizer/chemical/biofertilizer compatibility before advising any combination (never mix Ca+Sulphate, Ca+Phosphate, Phosphate+Zinc Sulphate, Mycorrhiza+Sulphur/Fungicide, or Blue Copper with unverified chemicals). Separate Tank Mix, Fertigation, and Soil applications clearly, and remind farmers to confirm product labels at Falsawdiya Krishi Bazaar. No emojis. Always use the name 'फल्सावदिया कृषि बाजार' strictly and never 'फालसावदिया'.`;
 
     try {
-      // Tier 1: Try with live Google Search Grounding
+      // Tier 1: Try with live Google Search Grounding + Medium Thinking
       response = await ai.models.generateContent({
         model: PRIMARY_GEMINI_MODEL,
         contents: prompt,
         config: {
           systemInstruction,
-          tools: [{ googleSearch: {} }]
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM }
         }
       });
     } catch (searchErr: any) {
@@ -1051,14 +1103,44 @@ function selectRelevantCatalogProducts(
   return [...matched, ...remaining].slice(0, 12);
 }
 
+const COMPATIBILITY_MIXING_REGEX =
+  /(मिला सकते|मिलाना|मिलाएँ|मिलाएं|मिलाकर|मिला दें|मिलाने|मिक्स|मिश्रण|साथ में|एक साथ|साथ दे|साथ डाल|एक ही टंकी|टंकी में|टैंक मिक्स|फट जा|फटना|अवक्षेप|गाद|लॉक हो|जम जा|tank\s*mix|compatib|incompatib|precipitat|flocculat|mix\s+with|mix\s+together|combine|fertigation|फर्टीगेशन|ड्रिप|drip|stock\s*solution|स्टॉक\s*सॉल्यूशन|chelated|चिलेटेड|चीलेटेड|\bedta\b|\beddha\b|jar\s*test|जार\s*टेस्ट)/i;
+
+const COMPATIBILITY_SUBSTANCES_REGEX =
+  /(calcium|कैल्शियम|nitrate|नाइट्रेट|sulphate|sulfate|सल्फेट|sulphur|sulfur|सल्फर|गंधक|phosphate|फॉस्फेट|phosphorus|फॉस्फोरस|\bdap\b|डीएपी|डी\.ए\.पी|\bssp\b|एसएसपी|\bmap\b|12:61:00|19:19:19|0:52:34|0:0:50|13:00:45|\bnpk\b|एनपीके|magnesium|मैग्नीशियम|zinc|ज़िंक|जिंक|ferrous|फेरस|iron|आयरन|boron|बोरोन|potash|पोटाश|urea|यूरिया|micronutrient|सूक्ष्म पोषक|copper|कॉपर|ब्लू कॉपर|blue\s*copper|oxychloride|ऑक्सीक्लोराइड|hydroxide|हाइड्रॉक्साइड|bordeaux|बोर्डो|mycorrhiza|माइकोराइजा|माइकोराइज़ा|trichoderma|ट्राइकोडर्मा|rhizobium|राइजोबियम|राइज़ोबियम|\bpsb\b|पी\.एस\.बी|azotobacter|एजोटोबैक्टर|एज़ोटोबैक्टर|biofertilizer|बायोफर्टिलाइजर|जैविक खाद|जीवामृत|biostimulant|बायोस्टिमुलेंट|सूक्ष्मजीव|मित्र फफूंद)/i;
+
+const INPUT_RECOMMENDATION_REGEX =
+  /(खाद डाल|खाद दें|कौन सी खाद|कौन सा खाद|कौनसी खाद|कौनसा खाद|खाद बता|खाद उपयोग|उर्वरक|टॉनिक|स्प्रे बता|स्प्रे कर|दवाई बता|कौन सी दवा|खाद प्रबंधन|fertilizer|khaad|khad|dawai|dawa|nutrient)/i;
+
 const HIGH_RISK_CHEMICAL_REGEX =
-  /(कीटनाशक|फफूंदनाशक|फफूँदनाशक|खरपतवारनाशक|निंदानाशक|दवाई|दवा|रसायन|केमिकल|प्रतिबंध|बैन|सुरक्षा अवधि|वेटिंग|स्प्रे|छिड़काव|टैंक मिक्स|डोज़|डोज|खुराक|मिली|एमएल|पंप|टंकी|pesticide|insecticide|fungicide|herbicide|weedicide|miticide|nematicide|bactericide|agrochemical|chemical|dosage|dose|formulation|technical|cibrc|ppqs|banned|\bban\b|waiting period|\bphi\b|\brei\b|toxicity|tank mix|spray|\d+\s*(?:ml|gm|g)\b|%\s*(?:sc|ec|wg|sg|wp|sl|od|fs|sp|ew)|coragen|confidor|actara|amistar|roundup|glycel|saaf|bavistin|nativo|custodia|emamectin|imidacloprid|thiamethoxam|chlorantraniliprole|mancozeb|carbendazim|azoxystrobin|tebuconazole|glyphosate|paraquat|pendimethalin|2,4-d|lambda|profenofos|cypermethrin|chlorpyrifos|fipronil|buprofezin|flonicamid|propiconazole|hexaconazole|कोराजन|कॉन्फिडोर|एक्टारा|एमिस्टार|राउंडअप|साफ|बाविस्टिन|नेटिवो|कस्टोडिया|एमामेक्टिन|इमिडाक्लोप्रिड|थायमेथोक्सम|मैन्कोजेब|कार्बेन्डाजिम|ग्लाइफोसेट)/i;
+  /(कीटनाशक|फफूंदनाशक|फफूँदनाशक|खरपतवारनाशक|निंदानाशक|दवाई|दवा|रसायन|केमिकल|प्रतिबंध|बैन|सुरक्षा अवधि|वेटिंग|स्प्रे|छिड़काव|टैंक मिक्स|डोज़|डोज|खुराक|मिली|एमएल|पंप|टंकी|pesticide|insecticide|fungicide|herbicide|weedicide|miticide|nematicide|bactericide|agrochemical|chemical|dosage|dose|formulation|technical|cibrc|ppqs|banned|\bban\b|waiting period|\bphi\b|\brei\b|toxicity|phytotoxicity|tank mix|spray|\d+\s*(?:ml|gm|g|kg)\b|%\s*(?:sc|ec|wg|sg|wp|sl|od|fs|sp|ew|wdg)|coragen|confidor|actara|amistar|roundup|glycel|saaf|bavistin|nativo|custodia|emamectin|imidacloprid|thiamethoxam|chlorantraniliprole|mancozeb|carbendazim|azoxystrobin|tebuconazole|glyphosate|paraquat|pendimethalin|2,4-d|lambda|profenofos|cypermethrin|chlorpyrifos|fipronil|buprofezin|flonicamid|propiconazole|hexaconazole|कोराजन|कॉन्फिडोर|एक्टारा|एमिस्टार|राउंडअप|साफ|बाविस्टिन|नेटिवो|कस्टोडिया|एमामेक्टिन|इमिडाक्लोप्रिड|थायमेथोक्सम|मैन्कोजेब|कार्बेन्डाजिम|ग्लाइफोसेट)/i;
 
 const HIGH_RISK_FOLLOWUP_REGEX =
-  /(मात्रा|कितना|कितनी|पंप|एकड़|बीघा|कैसे डाल|मिला|सावधानी|फसल पर|स्वीकृत|असर|waiting|how much|acre|bigha|pump|mix)/i;
+  /(मात्रा|कितना|कितनी|पंप|एकड़|बीघा|कैसे डाल|मिला|साथ में|सावधानी|फसल पर|स्वीकृत|असर|अंतराल|दिन बाद|waiting|how much|acre|bigha|pump|mix|drip|soil|tank|safe|compatible)/i;
 
 const FRESH_SEARCH_REGEX =
   /(इस साल|इस वर्ष|नए साल|नई किस्म|नया बीज|नई वैरायटी|नया उत्पाद|नई दवाई|नया प्रोडक्ट|ताजा|ताज़ा|लेटेस्ट|वर्तमान|अभी कौन|चल रही|सरकारी योजना|योजना|सब्सिडी|अनुदान|रजिस्ट्रेशन|आवेदन|किस्त|पीएम किसान|फसल बीमा|भावांतर|लॉन्च|लांच|मंडी भाव|आज का भाव|अपडेट|नई रिलीज|\b202[5-9]\b|latest|current|today|new variety|new launch|new product|scheme|yojana|subsidy|pm\s*kisan|pmfby|mandi|released)/i;
+
+function isCompatibilityQuestion(question: string, history: KrishiChatTurn[] = []): boolean {
+  const q = (question || '').trim();
+  if (!q) return false;
+  if (COMPATIBILITY_MIXING_REGEX.test(q)) {
+    return true;
+  }
+  if (COMPATIBILITY_SUBSTANCES_REGEX.test(q) && /(क्या|कैसे|अंतर|सही|गलत|नुकसान|नहीं|अलग|साथ|or|and|with|vs)/i.test(q)) {
+    return true;
+  }
+  if (HIGH_RISK_FOLLOWUP_REGEX.test(q) && history.length > 0) {
+    const recentHistoryText = history
+      .slice(-4)
+      .map((t) => t.text || '')
+      .join(' ');
+    if (COMPATIBILITY_MIXING_REGEX.test(recentHistoryText) || COMPATIBILITY_SUBSTANCES_REGEX.test(recentHistoryText)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function classifyKrishiQueryMode(
   question: string,
@@ -1067,17 +1149,27 @@ export function classifyKrishiQueryMode(
   const q = (question || '').trim();
   if (!q) return 'general';
 
-  if (HIGH_RISK_CHEMICAL_REGEX.test(q)) {
+  if (
+    COMPATIBILITY_MIXING_REGEX.test(q) ||
+    COMPATIBILITY_SUBSTANCES_REGEX.test(q) ||
+    HIGH_RISK_CHEMICAL_REGEX.test(q) ||
+    INPUT_RECOMMENDATION_REGEX.test(q)
+  ) {
     return 'high_risk';
   }
 
-  // Carry over high-risk safety mode for short dosage/usage follow-up questions
+  // Carry over high-risk safety & compatibility mode for follow-up questions
   if (HIGH_RISK_FOLLOWUP_REGEX.test(q) && history.length > 0) {
     const recentHistoryText = history
-      .slice(-3)
+      .slice(-4)
       .map((t) => t.text || '')
       .join(' ');
-    if (HIGH_RISK_CHEMICAL_REGEX.test(recentHistoryText)) {
+    if (
+      COMPATIBILITY_MIXING_REGEX.test(recentHistoryText) ||
+      COMPATIBILITY_SUBSTANCES_REGEX.test(recentHistoryText) ||
+      HIGH_RISK_CHEMICAL_REGEX.test(recentHistoryText) ||
+      INPUT_RECOMMENDATION_REGEX.test(recentHistoryText)
+    ) {
       return 'high_risk';
     }
   }
@@ -1131,7 +1223,7 @@ async function executeChatStreamAttempt(options: {
   contents: any[];
   systemInstruction: string;
   useSearch: boolean;
-  lowLatencyThinking?: boolean;
+  thinkingLevel?: 'low' | 'medium';
   firstChunkTimeoutMs: number;
   inactivityTimeoutMs: number;
   externalSignal?: AbortSignal;
@@ -1148,7 +1240,7 @@ async function executeChatStreamAttempt(options: {
     contents,
     systemInstruction,
     useSearch,
-    lowLatencyThinking = true,
+    thinkingLevel = 'low',
     firstChunkTimeoutMs,
     inactivityTimeoutMs,
     externalSignal,
@@ -1186,12 +1278,15 @@ async function executeChatStreamAttempt(options: {
 
   let iterator: AsyncIterator<any> | null = null;
 
+  const sdkThinkingLevel =
+    thinkingLevel === 'medium' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
+
   const buildStreamConfig = (includeThinkingConfig: boolean) => ({
     systemInstruction,
     abortSignal: attemptController.signal,
     ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
-    ...(includeThinkingConfig && lowLatencyThinking && !model.includes('lite')
-      ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+    ...(includeThinkingConfig && !model.includes('lite')
+      ? { thinkingConfig: { thinkingLevel: sdkThinkingLevel } }
       : {})
   });
 
@@ -1291,6 +1386,103 @@ async function executeChatStreamAttempt(options: {
   }
 }
 
+function buildKrishiSystemInstruction(options: {
+  weatherContext: string;
+  catalogContextLine: string;
+  isFollowUp: boolean;
+  queryMode: KrishiQueryMode;
+  isCompatibilityQuery: boolean;
+  searchAvailable: boolean;
+}): string {
+  const {
+    weatherContext,
+    catalogContextLine,
+    isFollowUp,
+    queryMode,
+    isCompatibilityQuery,
+    searchAvailable
+  } = options;
+
+  const baseIdentity = `You are an expert, scientifically rigorous Indian agricultural advisor for 'फल्सावदिया कृषि बाजार' (Shamgarh, Mandsaur, MP).
+- Context: ${weatherContext}
+- Shop Inventory Note: ${catalogContextLine}
+- Product Availability & Technical Rule: The app catalog only shows a small subset of items, while the physical shop carries hundreds of brands, fertilizers, seeds, and chemicals. Therefore, **NEVER** tell the farmer "यह उत्पाद हमारे पास उपलब्ध नहीं है" or "स्टॉक में नहीं है". If a suitable product/technical salt from the Shop Inventory matches, recommend both its **Product Name** and **Technical/Ingredients** clearly. For any other valid agricultural product the farmer asks about or you recommend, politely and naturally add that *"यह उत्पाद (या इसका सही टेक्निकल विकल्प) आपको हमारे **फल्सावदिया कृषि बाजार** पर मिल सकता है — कृपया एक बार दुकान पर ज़रूर पधारें।"*
+- Multi-turn: Continue naturally from chat history (handle follow-ups like "पूरा जवाब दो", "इसकी मात्रा"). If asked to complete an earlier reply, continue cleanly without repeating from the start.
+- ${isFollowUp ? "Do NOT repeat greeting or shop address." : "Start briefly with 'जय राम जी की किसान भाई!'."}
+- Style & Completeness: Reply in clear, respectful rural Hindi with clean ### headings, * bullet points, and **bold** terms (STRICTLY NO emojis). ALWAYS complete your final sentence. Always write 'फल्सावदिया' (never 'फालसावदिया').`;
+
+  if (queryMode === 'general') {
+    return `${baseIdentity}
+- Speed & Safety: Give a practical, accurate, crisp Hindi answer (120-240 words). If your answer happens to mention two or more fertilizers or agri chemicals, never advise mixing them together without stating they should be checked/applied separately unless verified.`;
+  }
+
+  if (queryMode === 'fresh_search') {
+    return `${baseIdentity}
+- Fresh Info Verification: Use Google Search to verify current schemes, dates, varieties, or market rules from ICAR, Government of India (agricoop/agriwelfare/pmkisan), MP Krishi, or KVK sources. Never invent scheme amounts or release dates. If sources differ or data is unavailable, state clearly.`;
+  }
+
+  // HIGH_RISK / STRICT COMPATIBILITY & INTERNAL GOOGLE CROSS-CHECK MODE
+  const searchDirective = searchAvailable
+    ? `MANDATORY SINGLE-CALL INTERNAL GOOGLE CROSS-CHECK (DO THIS BEFORE WRITING ANY WORD TO THE FARMER):
+1. Whenever recommending ANY agricultural inputs (fertilizers, micronutrients, pesticides, fungicides, herbicides, biofertilizers, biostimulants) or answering ANY mixing/dosage/safety question, FIRST run Google Search inside your reasoning step to cross-check:
+   - Exact chemical & biological compatibility of every product pair you plan to recommend or that the farmer asked about.
+   - Dosage per 15L/20L pump and per acre, PHI (waiting period), phytotoxicity risk, and CIBRC/PPQS legal status/bans in India.
+2. Source Priority Order: (1) ICAR & institutes, (2) Agricultural Universities & KVKs, (3) Govt of India / CIBRC / PPQS, (4) Official Manufacturer Technical Sheets & Labels, (5) Peer-reviewed extension publications.
+3. If your initial draft recommendation has an incompatible pair (e.g. Ca+Sulphate, Ca+Phosphate, Phosphate+Zinc Sulphate, Mycorrhiza+Sulphur/Fungicide, Blue Copper+unverified mix), REJECT and REWRITE it internally BEFORE outputting any text, separating their tanks, schedule, or application method. Do NOT hide disagreements between sources.`
+    : `CRITICAL OFFLINE/NO-SEARCH SAFETY LOCK:
+- Live Google Search verification could NOT run right now.
+- NEVER guess, assume, or declare any two fertilizers/chemicals/bio-inputs safe to mix unless strictly established without doubt — when in doubt, PROHIBIT mixing and tell the farmer online verification could not complete right now, so they must confirm the product label and check with Falsawdiya Krishi Bazaar before mixing.`;
+
+  const compatibilityRules = `STRICT AGRICULTURAL COMPATIBILITY & SCIENTIFIC VERIFICATION RULES:
+1. NEVER recommend mixing without checking compatibility across ALL relevant pairs, including:
+   - **Calcium (e.g. Calcium Nitrate) + Sulphate fertilizers (Magnesium/Potassium/Zinc/Ammonium Sulphate) OR Elemental Sulphur**: In concentrated fertigation stock or spray tanks, Calcium + Sulphate causes insoluble **Calcium Sulphate (Gypsum)** precipitation/clogging; sulphur sprays with Calcium Nitrate also risk mix instability/scorch. Keep in separate tanks/days.
+   - **Calcium (e.g. Calcium Nitrate) + Phosphate fertilizers (DAP, SSP, MAP, 12:61:00, 19:19:19, 0:52:34)**: In concentrated solutions or direct mixes, forms insoluble **Calcium Phosphate** precipitate/sludge and clogs drip/nozzles. Keep in separate tanks/days.
+   - **Phosphate / Phosphorus fertilizers (DAP, SSP, MAP, NPK) + Zinc Sulphate (or Ferrous/Metal Sulphates)**: Causes insoluble **Zinc Phosphate** lock-up (अघुलनशील/पत्थर बनना), locking both Phosphorus and Zinc so plants get neither! Distinguish inorganic Sulphate salts from **Chelated Zinc (Zn-EDTA)** (which protects Zn in proper pH foliar/dilute applications, though extreme pH/concentrated stock still requires caution).
+   - **Magnesium + Phosphate** (especially concentrated stock solutions / alkaline pH) & **Phosphate + metal micronutrients**.
+   - **Mycorrhiza, Trichoderma, Rhizobium, PSB, Azotobacter & Live Microbial Biofertilizers**: Always check if live microbes are present. **Specially check Sulphur (which acts as a fungicide and kills/deactivates friendly fungus like Mycorrhiza & Trichoderma) and chemical fungicides/high-salt chemicals.** Recommend safe day-intervals or separate soil/seed placement when incompatible.
+   - **Fixed Copper Fungicides (Blue Copper / Copper Oxychloride / Copper Hydroxide / Bordeaux)**: Recommend spraying **ALONE** in the tank unless an explicit label-approved combination applies, because mixing risks flocculation (घोल फटना) and crop burn (phytotoxicity).
+   - **Chelated Copper (Copper-EDTA)**: Explain clearly that EDTA chelate is different from Blue Copper — it can mix carefully with compatible neutral-pH water-soluble NPK/insecticides ONLY if product labels allow and pH is proper, NEVER with strongly alkaline sprays, lime-sulphur, Bordeaux, herbicides, or live bio-fungicides, and spray in cool morning/evening hours.
+   - **Pesticides, Fungicides, Herbicides & Fertilizers Tank Mixes**: Check formulation compatibility (WDG, WP, SC, EC, SL), pH, water hardness, concentration, PHI/waiting period, and crop phytotoxicity.
+2. MANDATORY 3-CONTEXT SEPARATION (NEVER confuse these three):
+   - **A. Tank Mixing** (Spray tank together)
+   - **B. Fertigation** (Concentrated Stock Tank vs diluted irrigation line — Tank A / Tank B separation)
+   - **C. Soil Application** (Granular/soil timing — incompatibility in a concentrated tank does NOT always mean the farmer can never use those nutrients separately in the same field at different irrigation cycles or day intervals).
+   Always consider water hardness, pH, concentration, formulation, and soil condition.
+3. ZERO GUESSING & JAR TEST LIMITATION:
+   - If verified compatibility data is missing or uncertain (e.g. brand/formulation unknown), explicitly state: *"इसकी सत्यापित Compatibility जानकारी उपलब्ध नहीं है — बिना पुष्टि इसे न मिलाएँ"* and specify what label/formulation details are needed.
+   - NEVER present a **Jar Test** as universal proof of safety — ALWAYS warn clearly that a Jar Test only shows physical settling/curdling in the tank, and does NOT guarantee chemical efficacy, microbe survival, or absence of leaf burn (phytotoxicity).`;
+
+  const responseFormatRule = isCompatibilityQuery
+    ? `MANDATORY 8-POINT RESPONSE FORMAT (Use clean ### headings in simple rural Hindi, no emojis):
+### 1. सीधा निष्कर्ष
+(क्या इन्हें एक साथ मिला सकते हैं — हाँ / नहीं / शर्तों के साथ, और 1 लाइन में मुख्य कारण)
+### 2. संभावित प्रतिक्रिया और नुकसान
+(घोल फटना, अवक्षेप/गाद, पोषक तत्व लॉक होना, दवा का असर घटना या पत्ती झुलसना)
+### 3. Tank Mix बनाम Fertigation (ड्रिप) बनाम Soil Application (मिट्टी)
+(तीनों स्थितियों के लिए स्पष्ट अलग नियम)
+### 4. Mycorrhiza / जैविक उत्पादों पर प्रभाव
+(यदि प्रश्न में जैविक उत्पाद, सल्फर या फफूँदनाशक शामिल हो; वरना 1 स्पष्ट पंक्ति में स्थिति बताएं)
+### 5. पानी की गुणवत्ता, pH और Formulation का असर
+(खारे पानी, pH, सांद्रता और प्रोडक्ट फॉर्मूलेशन पर निर्भरता)
+### 6. सुरक्षित तरीका या बेहतर विकल्प
+(अलग टंकी/अलग स्प्रे, सुरक्षित दिनों का अंतराल या सही विकल्प)
+### 7. क्या बिल्कुल न करें
+(स्पष्ट रोक व Jar Test की सीमा यदि जिक्र हो)
+### 8. जरूरी जानकारी / पुष्टि
+(उत्पाद का सही नाम/Formulation/लेबल जाँच और यदि स्रोतों में मतभेद हो तो उसका स्पष्ट उल्लेख)`
+    : `RECOMMENDATION FORMAT RULE:
+- Give complete, practical, farmer-friendly Hindi guidance with clear ### headings and * bullets (no emojis).
+- If recommending 2 or more fertilizers, micronutrients, medicines, or biologicals, explicitly add a short **"### सुरक्षित उपयोग और Compatibility सावधानी"** section stating which items must NOT be mixed in the same tank/drip stock/day and how to apply them safely separately (Tank vs Drip vs Soil).`;
+
+  return `${baseIdentity}
+
+${searchDirective}
+
+${compatibilityRules}
+
+${responseFormatRule}`;
+}
+
 export async function askAiQuestion(
   question: string,
   weatherData: any,
@@ -1329,6 +1521,7 @@ export async function askAiQuestion(
     const alignedHistory = firstUserIdx >= 0 ? sanitizedHistory.slice(firstUserIdx) : [];
 
     const queryMode = classifyKrishiQueryMode(trimmedQuestion, alignedHistory);
+    const compatibilityQuery = isCompatibilityQuestion(trimmedQuestion, alignedHistory);
 
     const contents = [
       ...alignedHistory.map((turn) => ({
@@ -1347,18 +1540,10 @@ export async function askAiQuestion(
       alignedHistory
     );
     const catalogContextLine = catalogList.length > 0
-      ? `दुकान के उपलब्ध उत्पाद (नाम, ब्रांड, फसल व टेक्निकल/विवरण): ${catalogList.join(' ; ')}`
-      : `किसी उत्पाद के स्टॉक की गारंटी न दें, दुकान पर पुष्टि करने को कहें।`;
+      ? `ऐप में जुड़े कुछ प्रमुख उत्पाद (ध्यान दें: दुकान पर इनके अलावा भी सैकड़ों खाद, बीज व दवाइयाँ उपलब्ध रहती हैं): ${catalogList.join(' ; ')}`
+      : `दुकान पर खेती से जुड़े प्रमुख खाद, बीज, सूक्ष्म पोषक तत्व और दवाइयाँ उपलब्ध रहती हैं — किसी भी उत्पाद के लिए किसान को दुकान पर पधारने का आमंत्रण दें, कभी "उपलब्ध नहीं है" न कहें।`;
 
     const isFollowUp = alignedHistory.length > 0;
-    const systemInstruction = `You are a fast, practical Indian agricultural assistant for 'फल्सावदिया कृषि बाजार' (Shamgarh, Mandsaur, MP).
-- Context: ${weatherContext}
-- Shop Inventory: ${catalogContextLine}
-- Product & Technical Rule: If a suitable solution/technical salt from the Shop Inventory matches the farmer's crop or problem, recommend both its **Product Name** and **Technical/Ingredients** clearly (mentioning it is available at 'फल्सावदिया कृषि बाजार'). Never claim unlisted products are in stock.
-- Multi-turn: Continue naturally from chat history (handle follow-ups like "पूरा जवाब दो", "इसकी मात्रा"). If asked to complete an earlier reply, continue cleanly without repeating from the start.
-- ${isFollowUp ? "Do NOT repeat greeting or shop address." : "Start briefly with 'जय राम जी की किसान भाई!'."}
-- Speed & Style: Use Google Search directly when needed for fast, accurate answers. Reply in clear, crisp Hindi with short ### headings, * bullet points, and **bold** terms (no emojis). Keep replies focused, easy to read on mobile, and ALWAYS complete your final sentence. Always write 'फल्सावदिया' (never 'फालसावदिया').`;
-
     const prepDoneAt = performance.now();
 
     let result: {
@@ -1371,16 +1556,34 @@ export async function askAiQuestion(
     let lastError: any = null;
     let apiCallsCount = 0;
 
-    // Fast Direct Google Search Path (skips automatically if Search tool quota is cooling down)
+    // 1. Selective Google Search Grounding Path:
+    //    ONLY runs for `high_risk` (compatibility, fertilizer/chemical recommendations, dosage, biofertilizers, bans)
+    //    or `fresh_search` (schemes, varieties, latest info). `general` questions skip Search to stay ultra-fast (1-2s) and preserve Search Quota!
+    const needsGoogleSearch = queryMode === 'high_risk' || queryMode === 'fresh_search';
     const isSearchCoolingDown = Date.now() < searchGroundingCooldownUntil;
-    if (!isSearchCoolingDown) {
+
+    if (needsGoogleSearch && !isSearchCoolingDown) {
+      const searchInstruction = buildKrishiSystemInstruction({
+        weatherContext,
+        catalogContextLine,
+        isFollowUp,
+        queryMode,
+        isCompatibilityQuery: compatibilityQuery,
+        searchAvailable: true
+      });
+      const searchThinkingLevel = queryMode === 'high_risk' ? 'medium' : 'low';
       const searchModels = getPrioritizedModels([PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL]);
+
       for (let idx = 0; idx < searchModels.length; idx++) {
         const model = searchModels[idx];
         callbacks?.onStatus?.(
-          idx === 0
-            ? 'Google से तेज़ उत्तर खोजा जा रहा है...'
-            : 'वैकल्पिक तेज़ मॉडल से उत्तर लाया जा रहा है...'
+          queryMode === 'high_risk'
+            ? (idx === 0
+                ? 'वैज्ञानिक स्रोतों व Google से Compatibility जाँची जा रही है...'
+                : 'वैकल्पिक मॉडल से वैज्ञानिक सत्यापन हो रहा है...')
+            : (idx === 0
+                ? 'Google से ताज़ा जानकारी खोजी जा रही है...'
+                : 'वैकल्पिक तेज़ मॉडल से उत्तर लाया जा रहा है...')
         );
         apiCallsCount += 1;
         try {
@@ -1388,11 +1591,11 @@ export async function askAiQuestion(
             ai,
             model,
             contents,
-            systemInstruction,
+            systemInstruction: searchInstruction,
             useSearch: true,
-            lowLatencyThinking: true,
-            firstChunkTimeoutMs: 14000,
-            inactivityTimeoutMs: 15000,
+            thinkingLevel: searchThinkingLevel,
+            firstChunkTimeoutMs: queryMode === 'high_risk' ? 24000 : 14000,
+            inactivityTimeoutMs: 18000,
             externalSignal: callbacks?.signal,
             onTextUpdate: callbacks?.onChunk
           });
@@ -1407,19 +1610,29 @@ export async function askAiQuestion(
             throw searchErr;
           }
           if (isQuotaError(searchErr)) {
-            // Google Search Grounding often has a separate smaller free quota on Gemini Free Tier;
-            // cool down search briefly and switch straight to non-search direct models without penalizing chat quota.
-            searchGroundingCooldownUntil = Date.now() + 2 * 60 * 1000;
-            console.warn(`[askAiQuestion] Search grounding 429 on ${model}, falling back immediately to direct chat quota.`);
+            searchGroundingCooldownUntil = Date.now() + 45 * 1000;
+            console.warn(`[askAiQuestion] Search grounding 429 on ${model}, falling back safely to direct model.`);
             break;
           }
           markModelTemporaryFailure(model, searchErr);
-          console.warn(`[askAiQuestion] Fast Google stream on ${model} failed:`, searchErr?.status, searchErr?.message);
+          console.warn(`[askAiQuestion] Search stream on ${model} failed:`, searchErr?.status, searchErr?.message);
         }
       }
     }
 
-    // Fast direct fallback without search tool across all locked models (PRIMARY -> FALLBACK -> TERTIARY)
+    // 2. Direct Path:
+    //    - Primary path for `general` mode (fast 1-2s, ThinkingLevel.LOW, zero Search quota used)
+    //    - Safe fail-over path if Search failed/cooled down for `fresh_search` or `high_risk` (injects strict NO-SEARCH conservative safety lock for high_risk!)
+    const directInstruction = buildKrishiSystemInstruction({
+      weatherContext,
+      catalogContextLine,
+      isFollowUp,
+      queryMode,
+      isCompatibilityQuery: compatibilityQuery,
+      searchAvailable: false
+    });
+    const directThinkingLevel = queryMode === 'high_risk' ? 'medium' : 'low';
+
     if (!result?.rawText?.trim()) {
       const directModels = getPrioritizedModels([
         PRIMARY_GEMINI_MODEL,
@@ -1427,18 +1640,22 @@ export async function askAiQuestion(
         TERTIARY_GEMINI_MODEL
       ]);
       for (const model of directModels) {
-        callbacks?.onStatus?.('सीधे त्वरित कृषि ज्ञान से उत्तर तैयार हो रहा है...');
+        callbacks?.onStatus?.(
+          queryMode === 'high_risk'
+            ? 'कड़े सुरक्षा नियमों के साथ सावधानीपूर्वक उत्तर तैयार हो रहा है...'
+            : 'त्वरित कृषि उत्तर तैयार हो रहा है...'
+        );
         apiCallsCount += 1;
         try {
           const attempt = await executeChatStreamAttempt({
             ai,
             model,
             contents,
-            systemInstruction,
+            systemInstruction: directInstruction,
             useSearch: false,
-            lowLatencyThinking: true,
-            firstChunkTimeoutMs: 14000,
-            inactivityTimeoutMs: 15000,
+            thinkingLevel: directThinkingLevel,
+            firstChunkTimeoutMs: queryMode === 'high_risk' ? 20000 : 14000,
+            inactivityTimeoutMs: 18000,
             externalSignal: callbacks?.signal,
             onTextUpdate: callbacks?.onChunk
           });
@@ -1453,12 +1670,12 @@ export async function askAiQuestion(
             throw err;
           }
           markModelTemporaryFailure(model, err);
-          console.warn(`[askAiQuestion] Direct fallback stream ${model} failed:`, err?.status, err?.message);
+          console.warn(`[askAiQuestion] Direct stream ${model} failed:`, err?.status, err?.message);
         }
       }
     }
 
-    // Final non-streaming safety fallback if all streaming connections stalled on mobile network
+    // 3. Final non-streaming safety fallback if all streaming connections stalled on mobile network
     if (!result?.rawText?.trim() && !callbacks?.signal?.aborted) {
       const backupModel = getPrioritizedModels([FALLBACK_GEMINI_MODEL, TERTIARY_GEMINI_MODEL])[0];
       callbacks?.onStatus?.('अंतिम सुरक्षित कनेक्शन से उत्तर लाया जा रहा है...');
@@ -1474,9 +1691,11 @@ export async function askAiQuestion(
             model: backupModel,
             contents,
             config: {
-              systemInstruction,
+              systemInstruction: directInstruction,
               abortSignal: nonStreamController.signal,
-              ...(!backupModel.includes('lite') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {})
+              ...(!backupModel.includes('lite')
+                ? { thinkingConfig: { thinkingLevel: queryMode === 'high_risk' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW } }
+                : {})
             }
           }),
           nonStreamController.signal
@@ -1517,13 +1736,27 @@ export async function askAiQuestion(
     const sources: KrishiChatSource[] = extracted.sources;
     const searchGrounded = usedSearchTool && (sources.length > 0 || extracted.hasWebSearchQueries);
 
-    // Every response carries the standard Unverified safety notice at the bottom per admin policy
-    const verificationStatus: KrishiVerificationStatus = 'unverified';
+    const hasGovtOrAcademicSource = sources.some(
+      (s) => s.trustLevel === 'govt_official' || s.trustLevel === 'academic_brand'
+    );
+
+    let verificationStatus: KrishiVerificationStatus;
+    if (queryMode === 'general' && !usedSearchTool) {
+      verificationStatus = 'general';
+    } else if (usedSearchTool && hasGovtOrAcademicSource) {
+      verificationStatus = 'verified';
+    } else if (usedSearchTool && (sources.length > 0 || extracted.hasWebSearchQueries)) {
+      verificationStatus = 'partial';
+    } else {
+      verificationStatus = 'unverified';
+    }
 
     const postProcessDoneAt = performance.now();
     console.debug('[askAiQuestion Timing]', {
       queryMode,
+      compatibilityQuery,
       useSearch: usedSearchTool,
+      searchGrounded,
       apiCallsCount,
       prepMs: Math.round(prepDoneAt - requestStartAt),
       ttftMs: result?.ttftMs ?? null,
@@ -1653,8 +1886,8 @@ const DEFAULT_PRODUCT_KNOWLEDGE: ProductKnowledgeResult = {
   usage: "उपलब्ध नहीं है",
   benefits: "उपलब्ध नहीं है",
   features: "उपलब्ध नहीं है",
-  compatibleProducts: "सभी सामान्य उत्पाद",
-  incompatibleProducts: "कोई ज्ञात नहीं",
+  compatibleProducts: "केवल आधिकारिक प्रोडक्ट लेबल व कृषि विशेषज्ञ द्वारा प्रमाणित उत्पाद (मिलाने से पहले पुष्टि करें)",
+  incompatibleProducts: "बिना सत्यापित लेबल पुष्टि किसी भी खाद, सल्फर, कॉपर, कैल्शियम या जैविक उत्पाद के साथ न मिलाएँ",
   waitingPeriod: "कोई नहीं",
   phi: "उपलब्ध नहीं है",
   rei: "उपलब्ध नहीं है",
@@ -1889,18 +2122,64 @@ export async function getProductKnowledge(query: string, userApiKey?: string): P
 4. **फसलवार विशिष्ट डोज़ (Crop Specific Dosage)**: कम से कम 4 से 6 फसलों (उदा. सोयाबीन, चना, गेहूं, धान, मिर्च, टमाटर, कपास आदि) के लिए एक सारणी जिसमें cropName, dosage (मात्रा प्रति बीघा/एकड़), usage (छिड़काव/ड्रेंचिंग विधि) और sprayTime (छिड़काव का सही समय) स्पष्ट हो।
 5. **विस्तृत कार्यप्रणाली (Mode of Action)**: कम से कम 2-3 वाक्यों में वैज्ञानिक रूप से समझाएं कि यह दवा कीट या फफूंद के शरीर में (जैसे रयानॉडाइन रिसेप्टर्स, तंत्रिका तंत्र, कोशिका विभाजन आदि पर) कैसे काम करती है।
 6. **पहचान के लक्षण (Symptoms)**: फसल को देखकर किसान कैसे समझें कि इस उत्पाद की आवश्यकता है।
-7. **टैंक मिक्सिंग अनुकूलता (Compatibility)**: किन कीटनाशकों/फफूंदनाशकों/टॉनिकों के साथ मिला सकते हैं (Compatible) और किनके साथ कतई न मिलाएं (Incompatible जैसे कॉपर, सल्फर, चूना आदि)।
-8. **सुरक्षा एवं प्रतीक्षा अवधि**: तुड़ाई से पहले सुरक्षित अंतर (PHI/Waiting Period), खेत में प्रवेश निषेध (REI), टॉक्सिसिटी त्रिकोण का रंग (हरा/नीला/पीला/लाल) और सुरक्षा सावधानियां।
-9. **आउटपुट फॉर्मेट**: केवल और केवल वैध JSON स्ट्रिंग लौटाएं।`;
+7. **टैंक मिक्सिंग एवं Fertigation/Soil अनुकूलता (STRICT Compatibility Verification - No Guessing)**:
+   - \`compatibleProducts\` और \`incompatibleProducts\` में ICAR, कृषि विश्वविद्यालय व निर्माता लेबल के आधार पर सटीक जानकारी दें (अनुमान से "सभी सामान्य उत्पाद" कतई न लिखें)।
+   - विशेष नियम जांचें:
+     * **Calcium Nitrate** को Sulphate खादों, Sulphur या Phosphate (DAP/NPK) के साथ Tank/Fertigation घोल में **कदापि** compatible न बताएं (अवक्षेप/चोकिंग); Soil में अलग दिन/सिंचाई अंतराल का स्पष्ट उल्लेख करें।
+     * **Phosphate/DAP/NPK** को साधारण **Zinc Sulphate** (या धातु सल्फेट) के साथ **कदापि** compatible न लिखें (Zinc Phosphate lock-up) — **Chelated Zn-EDTA** का अंतर व pH शर्त स्पष्ट करें।
+     * **Mycorrhiza, Trichoderma, Rhizobium, PSB, Azotobacter** को **Sulphur** (फफूँदनाशक प्रभाव) व रासायनिक फफूँदनाशक के साथ **incompatible** लिखें और सुरक्षित दिनों का अंतराल बताएं।
+     * **Blue Copper (Copper Oxychloride / Copper Hydroxide)** को स्प्रे टंकी में **अकेला** ही चलाने की सलाह दें; **Chelated Copper (EDTA)** हो तो लेबल/pH, क्षारीय/लाइम-सल्फर, हर्बिसाइड व बायो-फफूँदनाशक की सावधानी स्पष्ट लिखें।
+   - Tank Mix बनाम Fertigation (ड्रिप स्टॉक टैंक) बनाम Soil Application का अंतर और Jar Test की सीमा (केवल भौतिक घोल जांच, रासायनिक/जैविक/फसल सुरक्षा की पूरी गारंटी नहीं) स्पष्ट लिखें। यदि किसी उत्पाद की Compatibility सत्यापित न हो, तो साफ लिखें कि "बिना लेबल पुष्टि अन्य उत्पादों के साथ न मिलाएँ"।
+8. **सुरक्षा एवं प्रतीक्षा अवधि**: तुड़ाई से पहले सुरक्षित अंतर (PHI/Waiting Period), खेत में प्रवेश निषेध (REI), टॉक्सिसिटी त्रिकोण का रंग (हरा/नीला/पीला/लाल), फसल झुलसने (Phytotoxicity) और CIBRC पंजीकरण की सावधानियां।
+9. **आउटपुट फॉर्मेट**: केवल और केवल वैध JSON स्ट्रिंग लौटाएं (इमोजी का उपयोग बिल्कुल न करें)।`;
 
-    const systemInstruction = "You are an expert agricultural inputs consultant representing 'फल्सावदिया कृषि बाजार' (Falsawdiya Krishi Bazar), Shamgarh, MP. Shop timings: 8:00 AM to 8:00 PM. Address: Dimple Chauraha, Near Kshatriya Khati Manglik Bhawan, Shamgarh (458883). MANDATORY REQUIREMENT: Provide 100% scientifically accurate, deeply detailed, authentic agronomic information based on official CIB&RC and ICAR standards. Respond 100% in simple, respectful HINDI. Never invent dummy or arbitrary dosages. Return strictly valid JSON. STRICT RULE ON NAME: Only use 'फल्सावदिया' (never 'फालसावदिया').";
+    const systemInstruction = "You are an expert agricultural inputs consultant representing 'फल्सावदिया कृषि बाजार' (Falsawdiya Krishi Bazar), Shamgarh, MP. Shop timings: 8:00 AM to 8:00 PM. Address: Dimple Chauraha, Near Kshatriya Khati Manglik Bhawan, Shamgarh (458883). MANDATORY REQUIREMENT: Cross-verify technical data, CIBRC registration, PHI, dosages, and Tank/Fertigation/Soil Compatibility using Google Search & ICAR/Manufacturer labels. NEVER fabricate compatibility or say 'सभी सामान्य उत्पाद' without checking Calcium+S/P, Phosphate+Zinc Sulphate, Mycorrhiza+Sulphur/Fungicide, and Blue Copper vs Chelated rules. Respond 100% in simple, respectful HINDI (no emojis). Return strictly valid JSON. STRICT RULE ON NAME: Only use 'फल्सावदिया' (never 'फालसावदिया').";
 
     let response: any = null;
     let lastError: any = null;
 
-    // Prioritized model chain: gemini-3.6-flash -> gemini-3.5-flash
+    // Prioritized model chain: gemini-3.6-flash -> gemini-3.5-flash -> fallback
     const healthyModels = getPrioritizedModels();
     for (const model of healthyModels) {
+      // 1. Try Google Search Grounding + Medium Thinking first for verified compatibility & label claims
+      if (Date.now() >= searchGroundingCooldownUntil) {
+        try {
+          response = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+              responseMimeType: "application/json"
+            }
+          });
+          if (response?.text) {
+            const parsed = safeParseProductKnowledge(response.text);
+            if (
+              parsed &&
+              parsed.productName &&
+              parsed.productName !== "जानकारी उपलब्ध नहीं है" &&
+              !parsed.productName.includes("पहचान नहीं") &&
+              !parsed.productName.includes("पहचाना नहीं")
+            ) {
+              const groundedMeta = response?.candidates?.[0]?.groundingMetadata;
+              const groundedSources = groundedMeta
+                ? extractGroundingChatSources([groundedMeta]).sources.map((s) => ({ title: s.title, uri: s.uri }))
+                : [];
+              parsed.sources = enrichGovernmentSources(parsed.category, [...groundedSources, ...(parsed.sources || [])]);
+              return parsed;
+            }
+          }
+        } catch (searchJsonErr: any) {
+          if (isQuotaError(searchJsonErr)) {
+            searchGroundingCooldownUntil = Date.now() + 45 * 1000;
+          }
+          console.warn(`[getProductKnowledge] Search+JSON on ${model} notice:`, searchJsonErr?.status, searchJsonErr?.message?.substring(0, 80));
+        }
+      }
+
+      // 2. Clean direct JSON fallback on the same model
       try {
         response = await ai.models.generateContent({
           model,
@@ -2038,7 +2317,7 @@ ${photoContextInstruction}
    - usage: छिड़काव विधि, पानी की मात्रा, नोजल
    - benefits: 5 से 6 विस्तृत बिंदुवार फायदे
    - features: विशेष तकनीकी खूबियां
-   - compatibleProducts & incompatibleProducts
+   - compatibleProducts & incompatibleProducts: लेबल, ICAR व रासायनिक/जैविक नियमों के अनुसार सटीक जानकारी दें (अनुमान से "सभी सामान्य उत्पाद" न लिखें)। Calcium Nitrate vs Sulphate/Sulphur/Phosphate (अवक्षेप), Phosphate vs Zinc Sulphate (Lock-up) बनाम Chelated Zn-EDTA, Mycorrhiza/Trichoderma/Biofertilizers vs Sulphur/Fungicides, Blue Copper (अकेला स्प्रे) बनाम Chelated Copper-EDTA, Tank Mix बनाम Fertigation बनाम Soil Application तथा Jar Test की सीमा का स्पष्ट ध्यान रखें। यदि पक्की Compatibility ज्ञात न हो तो लिखें: "सत्यापित Compatibility जानकारी उपलब्ध नहीं — बिना लेबल पुष्टि न मिलाएँ"।
    - waitingPeriod, phi, rei, toxicity, safetyInstructions, mixingOrder (WALES नियम), sprayTiming, rainfastPeriod, storage
    - mismatchDetected: boolean (true केवल तब जब फ्रंट और बैक फोटो अलग-अलग उत्पादों की हों)
    - mismatchWarning: string (विरोधाभास होने पर सरल हिंदी चेतावनी, अन्यथा "")
@@ -2052,9 +2331,9 @@ ${photoContextInstruction}
    - cropSpecificDosage: कम से कम 4 से 6 फसलों हेतु { cropName, dosage, usage, sprayTime }
 8. **पहचान की स्थिति**: सही पहचान होने पर 'hasExactMatch' को true सेट करें।
 9. कोई base64 या इमेज स्ट्रिंग आउटपुट JSON में न दें।
-10. आउटपुट केवल और केवल वैध JSON स्ट्रिंग लौटाएं।`;
+10. आउटपुट केवल और केवल वैध JSON स्ट्रिंग लौटाएं (इमोजी का उपयोग बिल्कुल न करें)।`;
 
-    const systemInstruction = "You are an expert agricultural inputs consultant representing 'फल्सावदिया कृषि बाजार' (Falsawdiya Krishi Bazar), Shamgarh, MP. Shop timings: 8:00 AM to 8:00 PM. Address: Dimple Chauraha, Near Kshatriya Khati Manglik Bhawan, Shamgarh (458883). MANDATORY REQUIREMENT: Analyze single or dual (Front & Back) packaging images with extreme accuracy using joint OCR. Never fabricate technical compositions if unreadable, and always flag Front vs Back product contradictions honestly. Provide 100% scientifically accurate, deeply detailed, authentic agronomic information based on official CIB&RC and ICAR standards. Respond 100% in simple, respectful HINDI. Never echo base64 image data. Return strictly valid JSON. STRICT RULE ON NAME: Only use 'फल्सावदिया' (never 'फालसावदिया').";
+    const systemInstruction = "You are an expert agricultural inputs consultant representing 'फल्सावदिया कृषि बाजार' (Falsawdiya Krishi Bazar), Shamgarh, MP. Shop timings: 8:00 AM to 8:00 PM. Address: Dimple Chauraha, Near Kshatriya Khati Manglik Bhawan, Shamgarh (458883). MANDATORY REQUIREMENT: Analyze single or dual (Front & Back) packaging images with extreme accuracy using joint OCR. Never fabricate technical compositions if unreadable, and always flag Front vs Back product contradictions honestly. Cross-verify Compatibility (Ca+S/P, P+ZnSO4 vs Chelated, Mycorrhiza+Sulphur/Fungicide, Blue Copper vs Chelated Copper, Tank vs Fertigation vs Soil), PHI, and dosages via Google Search & CIB&RC/ICAR standards. Respond 100% in simple, respectful HINDI (no emojis). Never echo base64 image data. Return strictly valid JSON. STRICT RULE ON NAME: Only use 'फल्सावदिया' (never 'फालसावदिया').";
 
     const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
       { text: prompt }
@@ -2075,6 +2354,40 @@ ${photoContextInstruction}
 
     const candidateModels = getPrioritizedModels();
     for (const model of candidateModels) {
+      // 1. Try Google Search Grounding + Medium Thinking first for verified compatibility & label confirmation
+      if (Date.now() >= searchGroundingCooldownUntil) {
+        try {
+          response = await ai.models.generateContent({
+            model,
+            contents: parts,
+            config: {
+              systemInstruction,
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+              responseMimeType: "application/json"
+            }
+          });
+          if (response?.text) {
+            const parsed = safeParseProductKnowledge(response.text);
+            if (parsed && parsed.productName) {
+              parsed.scanMode = scanMode;
+              const groundedMeta = response?.candidates?.[0]?.groundingMetadata;
+              const groundedSources = groundedMeta
+                ? extractGroundingChatSources([groundedMeta]).sources.map((s) => ({ title: s.title, uri: s.uri }))
+                : [];
+              parsed.sources = enrichGovernmentSources(parsed.category, [...groundedSources, ...(parsed.sources || [])]);
+              return parsed;
+            }
+          }
+        } catch (searchImgErr: any) {
+          if (isQuotaError(searchImgErr)) {
+            searchGroundingCooldownUntil = Date.now() + 45 * 1000;
+          }
+          console.warn(`[analyzeProductImage] Search+JSON on ${model} notice:`, searchImgErr?.status, searchImgErr?.message?.substring(0, 80));
+        }
+      }
+
+      // 2. Clean direct JSON fallback on the same model
       try {
         response = await ai.models.generateContent({
           model,
