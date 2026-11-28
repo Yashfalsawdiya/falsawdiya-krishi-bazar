@@ -1460,23 +1460,16 @@ function buildKrishiSystemInstruction(options: {
    - NEVER present a **Jar Test** as universal proof of safety — ALWAYS warn clearly that a Jar Test only shows physical settling/curdling in the tank, and does NOT guarantee chemical efficacy, microbe survival, or absence of leaf burn (phytotoxicity).`;
 
   const responseFormatRule = isCompatibilityQuery
-    ? `MANDATORY 8-POINT RESPONSE FORMAT (Use clean ### headings in simple rural Hindi, no emojis):
-### 1. सीधा निष्कर्ष
-(क्या इन्हें एक साथ मिला सकते हैं — हाँ / नहीं / शर्तों के साथ, और 1 लाइन में मुख्य कारण)
-### 2. संभावित प्रतिक्रिया और नुकसान
-(घोल फटना, अवक्षेप/गाद, पोषक तत्व लॉक होना, दवा का असर घटना या पत्ती झुलसना)
-### 3. Tank Mix बनाम Fertigation (ड्रिप) बनाम Soil Application (मिट्टी)
-(तीनों स्थितियों के लिए स्पष्ट अलग नियम)
-### 4. Mycorrhiza / जैविक उत्पादों पर प्रभाव
-(यदि प्रश्न में जैविक उत्पाद, सल्फर या फफूँदनाशक शामिल हो; वरना 1 स्पष्ट पंक्ति में स्थिति बताएं)
-### 5. पानी की गुणवत्ता, pH और Formulation का असर
-(खारे पानी, pH, सांद्रता और प्रोडक्ट फॉर्मूलेशन पर निर्भरता)
-### 6. सुरक्षित तरीका या बेहतर विकल्प
-(अलग टंकी/अलग स्प्रे, सुरक्षित दिनों का अंतराल या सही विकल्प)
-### 7. क्या बिल्कुल न करें
-(स्पष्ट रोक व Jar Test की सीमा यदि जिक्र हो)
-### 8. जरूरी जानकारी / पुष्टि
-(उत्पाद का सही नाम/Formulation/लेबल जाँच और यदि स्रोतों में मतभेद हो तो उसका स्पष्ट उल्लेख)`
+    ? `GOOGLE AI MODE COMPATIBILITY FORMAT (Crisp 3-4 sections in simple Hindi, no emojis — keep ALL compatibility rules above 100% intact):
+- Start immediately with a **1-2 line bold/clear Direct Answer Summary** (हाँ / नहीं / शर्तों के साथ + 1 लाइन में मुख्य वैज्ञानिक कारण; यदि सत्यापित जानकारी अधूरी हो तो स्पष्ट लिखें: *"इसकी सत्यापित Compatibility जानकारी उपलब्ध नहीं है — बिना पुष्टि इसे न मिलाएँ"*).
+- Then use ONLY these clean, compact sections with short * bullet points:
+### 1. क्यों न मिलाएं / संभावित असर
+* घोल फटना, अवक्षेप/गाद, पोषक तत्व लॉक होना (जैसे Zinc Phosphate / Gypsum) या पत्ती झुलसना — और यदि जैविक उत्पाद (Mycorrhiza/Trichoderma आदि), सल्फर, कॉपर या पानी का pH/खारापन/Formulation प्रासंगिक हो तो यहीं स्पष्ट लिखें।
+### 2. अलग-अलग डालने का सही तरीका (Tank vs Drip vs Soil)
+* **स्प्रे टैंक / फर्टीगेशन (ड्रिप) / मिट्टी में उपयोग:** तीनों के लिए व्यावहारिक, अलग-अलग सुरक्षित तरीका, सही दिनों का अंतराल या बेहतर विकल्प व मात्रा (लीटर/पंप, शामगढ़ पक्का बीघा व एकड़ के हिसाब से)।
+### ज़रूरी सावधानियां
+* क्या बिल्कुल न करें, उत्पाद का सही नाम/Formulation/लेबल जाँच (और यदि स्रोतों में मतभेद हो तो उसका उल्लेख), और यदि Jar Test का जिक्र हो तो स्पष्ट लिखें कि वह केवल भौतिक गाद दिखाता है — रासायनिक असर, मित्र फफूँद या पत्ती जलने की गारंटी नहीं।
+- End with **2 short smart follow-up questions** (e.g., किस फॉर्मूलेशन/कंपनी का उत्पाद है या स्प्रे/ड्रिप/मिट्टी किस तरीके से देना है).`
     : `RECOMMENDATION FORMAT RULE (Google AI Mode Style):
 - Give complete, practical, structured Hindi guidance with clear ### headings, * bullets, **लक्षण / इलाज / मात्रा** (प्रति बीघा, प्रति एकड़ व प्रति लीटर/पंप), and **### ज़रूरी सावधानियां** (no emojis).
 - Whenever 2 or more fertilizers, micronutrients, medicines, or biologicals are mentioned, clearly include which items must NOT be mixed together (same tank, drip stock, or same day) and explain how to apply them safely separately (Tank vs Drip vs Soil), then end with 2-3 short clarifying follow-up questions for the farmer.`;
@@ -1583,15 +1576,7 @@ export async function askAiQuestion(
 
       for (let idx = 0; idx < searchModels.length; idx++) {
         const model = searchModels[idx];
-        callbacks?.onStatus?.(
-          queryMode === 'high_risk'
-            ? (idx === 0
-                ? 'Google AI से वैज्ञानिक स्रोतों व Compatibility की जाँच हो रही है...'
-                : 'वैकल्पिक मॉडल से वैज्ञानिक सत्यापन हो रहा है...')
-            : (idx === 0
-                ? 'Google AI से सटीक कृषि जानकारी खोजी जा रही है...'
-                : 'वैकल्पिक तेज़ मॉडल से उत्तर लाया जा रहा है...')
-        );
+        callbacks?.onStatus?.('कृषि उत्तर तैयार हो रहा है...');
         apiCallsCount += 1;
         try {
           const attempt = await executeChatStreamAttempt({
@@ -1647,11 +1632,7 @@ export async function askAiQuestion(
         TERTIARY_GEMINI_MODEL
       ]);
       for (const model of directModels) {
-        callbacks?.onStatus?.(
-          queryMode === 'high_risk'
-            ? 'कड़े सुरक्षा नियमों के साथ सावधानीपूर्वक उत्तर तैयार हो रहा है...'
-            : 'त्वरित कृषि उत्तर तैयार हो रहा है...'
-        );
+        callbacks?.onStatus?.('कृषि उत्तर तैयार हो रहा है...');
         apiCallsCount += 1;
         try {
           const attempt = await executeChatStreamAttempt({
@@ -1685,7 +1666,7 @@ export async function askAiQuestion(
     // 3. Final non-streaming safety fallback if all streaming connections stalled on mobile network
     if (!result?.rawText?.trim() && !callbacks?.signal?.aborted) {
       const backupModel = getPrioritizedModels([FALLBACK_GEMINI_MODEL, TERTIARY_GEMINI_MODEL])[0];
-      callbacks?.onStatus?.('अंतिम सुरक्षित कनेक्शन से उत्तर लाया जा रहा है...');
+      callbacks?.onStatus?.('कृषि उत्तर तैयार हो रहा है...');
       apiCallsCount += 1;
       const nonStreamController = new AbortController();
       const onExtAbort = () => nonStreamController.abort('AI_REQUEST_CANCELLED');

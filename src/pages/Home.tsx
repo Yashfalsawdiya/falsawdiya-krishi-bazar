@@ -249,7 +249,7 @@ const Home: React.FC = () => {
   const [userQuestion, setUserQuestion] = useState('');
   const [chatMessages, setChatMessages] = useState<KrishiChatMessage[]>([]);
   const [isChatLoading, setIsChatLoading] = useState(false);
-  const [chatStatusText, setChatStatusText] = useState('उत्तर तैयार किया जा रहा है...');
+  const [chatStatusText, setChatStatusText] = useState('कृषि उत्तर तैयार हो रहा है...');
   const chatSessionIdRef = useRef<number>(0);
   const chatAbortControllerRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -489,7 +489,7 @@ const Home: React.FC = () => {
     setChatMessages([]);
     setUserQuestion('');
     setIsChatLoading(false);
-    setChatStatusText('उत्तर तैयार किया जा रहा है...');
+    setChatStatusText('कृषि उत्तर तैयार हो रहा है...');
     setIsChatOpen(true);
   };
 
@@ -501,7 +501,7 @@ const Home: React.FC = () => {
     setChatMessages([]);
     setUserQuestion('');
     setIsChatLoading(false);
-    setChatStatusText('उत्तर तैयार किया जा रहा है...');
+    setChatStatusText('कृषि उत्तर तैयार हो रहा है...');
   };
 
   const handleCancelChatRequest = () => {
@@ -547,7 +547,7 @@ const Home: React.FC = () => {
     chatAbortControllerRef.current = controller;
 
     const streamingMsgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    setChatStatusText('उत्तर तैयार किया जा रहा है...');
+    setChatStatusText('कृषि उत्तर तैयार हो रहा है...');
     setIsChatLoading(true);
 
     try {
@@ -574,9 +574,9 @@ const Home: React.FC = () => {
         { productNames: shopProductNames, catalogItems },
         {
           signal: controller.signal,
-          onStatus: (statusMsg) => {
+          onStatus: () => {
             if (chatSessionIdRef.current === activeSessionId) {
-              setChatStatusText(statusMsg);
+              setChatStatusText('कृषि उत्तर तैयार हो रहा है...');
             }
           },
           onChunk: (partialText) => {
@@ -1714,7 +1714,7 @@ const Home: React.FC = () => {
                         <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E2DCD0] text-[11px] text-[#2D5A27] font-semibold">
                           <span className="flex items-center gap-1.5">
                             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                            <span>{chatStatusText || 'उत्तर तैयार हो रहा है...'}</span>
+                            <span>{chatStatusText || 'कृषि उत्तर तैयार हो रहा है...'}</span>
                           </span>
                           <button
                             type="button"
