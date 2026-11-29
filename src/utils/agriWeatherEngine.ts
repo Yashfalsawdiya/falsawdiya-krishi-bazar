@@ -98,7 +98,7 @@ export function getFarmerWeatherAdvice(
   );
 
   const disclaimer =
-    'कीटनाशक छिड़काव या सिंचाई से पहले अपनी फसल की अवस्था और दवा के पैकेट पर दिए निर्देश अवश्य देखें।';
+    'यह सलाह वर्तमान मौसम अनुमान पर आधारित है; गाँव और आसपास के क्षेत्रों में तापमान, नमी व हवा की गति में हल्का स्थानीय अंतर संभव है।';
 
   if (hasSevereOfficialAlert) {
     const topAlert = officialWarnings.find((w) => w.severity === 'Extreme' || w.severity === 'Severe')!;
@@ -159,7 +159,6 @@ export function getFarmerWeatherAdvice(
       tips: [
         'सुबह की ओस पूरी तरह सूखने और हल्की धूप निकलने के बाद ही छिड़काव करें।',
         'लगातार नमी रहने से चना, सरसों, गेहूं व लहसुन में फफूंद रोगों की जांच करते रहें।',
-        'सुबह के समय खेत में कटाई या थ्रेशिंग के बजाय दोपहर का समय चुनें।',
       ],
       disclaimer,
     };
