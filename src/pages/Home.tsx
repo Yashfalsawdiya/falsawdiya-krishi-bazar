@@ -491,6 +491,9 @@ const Home: React.FC = () => {
     setIsChatLoading(false);
     setChatStatusText('कृषि उत्तर तैयार हो रहा है...');
     setIsChatOpen(true);
+    if (!weather || weather.isFallback) {
+      fetchWeather(24.1864, 75.6328).then(setWeather).catch(console.warn);
+    }
   };
 
   const handleCloseChat = () => {
@@ -566,9 +569,25 @@ const Home: React.FC = () => {
           dosage: p.dosage?.show && p.dosage?.value ? p.dosage.value : undefined,
         }));
 
+      let activeWeather = weather;
+      if (!activeWeather || activeWeather.isFallback) {
+        try {
+          const freshWeather = await Promise.race<WeatherData | null>([
+            fetchWeather(24.1864, 75.6328),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500))
+          ]);
+          if (freshWeather && !freshWeather.isFallback) {
+            activeWeather = freshWeather;
+            setWeather(freshWeather);
+          }
+        } catch {
+          // Non-blocking fallback: continue with date & seasonal Shamgarh context
+        }
+      }
+
       const response = await askAiQuestion(
         question,
-        weather,
+        activeWeather,
         effectiveApiKey,
         historyForApi,
         { productNames: shopProductNames, catalogItems },
