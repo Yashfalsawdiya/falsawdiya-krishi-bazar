@@ -105,13 +105,20 @@ interface KrishiChatMessage {
 }
 
 const renderInlineBold = (text: string): React.ReactNode => {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={idx} className="font-bold text-[#243B1F]">
           {part.slice(2, -2)}
         </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-[#5B4636]">
+          {part.slice(1, -1)}
+        </em>
       );
     }
     return <React.Fragment key={idx}>{part.replace(/\*\*/g, '')}</React.Fragment>;
@@ -124,6 +131,7 @@ const FormattedAiChatText: React.FC<{ text: string }> = ({ text }) => {
   return (
     <div className="space-y-1.5 text-sm text-[#4A3728] leading-relaxed">
       {lines.map((rawLine, index) => {
+        const leadingSpaces = rawLine.match(/^(\s*)/)?.[1]?.length || 0;
         const line = rawLine.trim();
 
         if (!line) {
@@ -134,29 +142,42 @@ const FormattedAiChatText: React.FC<{ text: string }> = ({ text }) => {
           return <hr key={index} className="border-[#E2DCD0] my-2" />;
         }
 
-        const headingMatch = line.match(/^(#{1,4})\s+(.*)$/);
+        // Handle headings whether written as "### Title", "**### Title**", or "### **Title**"
+        const unwrappedHeadingCandidate = line
+          .replace(/^\*{1,2}\s*(#{1,6}\s+.+?)\s*\*{1,2}$/, '$1')
+          .trim();
+        const headingMatch = unwrappedHeadingCandidate.match(/^(#{1,6})\s+(.*)$/);
         if (headingMatch) {
+          const cleanHeadingText = headingMatch[2]
+            .replace(/^#{1,6}\s+/, '')
+            .replace(/^\*{2}(.+)\*{2}$/, '$1')
+            .trim();
           return (
-            <h4 key={index} className="font-bold text-[#2D5A27] text-[14px] pt-1.5 pb-0.5">
-              {renderInlineBold(headingMatch[2])}
+            <h4 key={index} className="font-bold text-[#2D5A27] text-[14.5px] pt-2 pb-0.5 leading-snug">
+              {renderInlineBold(cleanHeadingText)}
             </h4>
           );
         }
 
-        const bulletMatch = line.match(/^[-*•]\s+(.*)$/);
+        const bulletMatch = line.match(/^[-*•+]\s+(.*)$/);
         if (bulletMatch) {
+          const isNested = leadingSpaces >= 2;
           return (
-            <div key={index} className="flex items-start gap-2 pl-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#2D5A27] mt-2 shrink-0" />
+            <div key={index} className={`flex items-start gap-2 ${isNested ? 'pl-5' : 'pl-1'}`}>
+              <span
+                className={`rounded-full shrink-0 mt-2 ${
+                  isNested ? 'w-1 h-1 bg-[#6B7F62]' : 'w-1.5 h-1.5 bg-[#2D5A27]'
+                }`}
+              />
               <div className="flex-1 min-w-0">{renderInlineBold(bulletMatch[1])}</div>
             </div>
           );
         }
 
-        const numberedMatch = line.match(/^(\d+[.)])\s+(.*)$/);
+        const numberedMatch = line.match(/^(?:\*\*)?(\d+[.)])(?:\*\*)?\s+(.*)$/);
         if (numberedMatch) {
           return (
-            <div key={index} className="flex items-start gap-2 pl-1">
+            <div key={index} className="flex items-start gap-2 pl-1 pt-0.5">
               <span className="font-bold text-[#2D5A27] shrink-0">{numberedMatch[1]}</span>
               <div className="flex-1 min-w-0">{renderInlineBold(numberedMatch[2])}</div>
             </div>

@@ -1362,19 +1362,20 @@ async function executeChatStreamAttempt(options: {
     if (externalSignal?.aborted || err?.message === 'AI_REQUEST_CANCELLED') {
       throw new Error('AI_REQUEST_CANCELLED');
     }
-    // Only reached if network stalled completely for inactivityTimeoutMs mid-stream
+    // Only return partial directly if stream actually reached a natural sentence ending
     const cleanPartial = stripStreamingVerificationTag(accumulatedText).trim();
-    if (cleanPartial.length >= 160) {
-      const endedCleanly = /[।.!?]$/.test(cleanPartial);
-      const safePartial = endedCleanly
-        ? cleanPartial
-        : `${cleanPartial}...\n\n*(नेटवर्क रुकने के कारण उत्तर अधूरा रहा। पूरा उत्तर पाने के लिए नीचे "पूरा उत्तर दें" लिखें।)*`;
+    const endedCleanly = cleanPartial.length >= 220 && /[।.!?]$/.test(cleanPartial);
+    if (endedCleanly) {
       return {
-        rawText: safePartial,
+        rawText: cleanPartial,
         groundingMetadataList,
         ttftMs,
         totalMs: Math.round(performance.now() - startedAt)
       };
+    }
+    if (cleanPartial.length >= 160) {
+      (err as any).partialText = cleanPartial;
+      (err as any).partialGrounding = groundingMetadataList;
     }
     throw err;
   } finally {
@@ -1429,7 +1430,7 @@ function buildKrishiSystemInstruction(options: {
   2. **NEVER** claim that a product IS available in stock ("हमारे पास उपलब्ध है") AND **NEVER** claim that a product is NOT available ("हमारे पास उपलब्ध नहीं है" / "स्टॉक में नहीं है").
   3. Do NOT add a separate closing disclaimer/shop-visit paragraph at the bottom of your message text (the app already displays the official "किसानों के लिए जरूरी सूचना" card right below your answer).
 - Structure & Clarity (Warm + Well-Organized):
-  1. Keep your tone warm, encouraging, and easy to read on a phone screen: short clear paragraphs, clean ### headings, and * bullet points with **bold** key terms (e.g. **लक्षण पहचान**, **सही इलाज**, **मात्रा**).
+  1. Keep your tone warm, encouraging, and easy to read on a phone screen: short clear paragraphs, clean markdown headings written strictly as "### Heading" (NEVER wrap ### inside "**### Heading**"), and "* " bullet points with **bold** key terms (e.g. **लक्षण पहचान**, **सही इलाज**, **मात्रा**).
   2. Give exact technical names and doses per liter, per 15L/16L pump, per **शामगढ़ पक्का बीघा (27,225 वर्ग फीट)**, and per Acre where applicable.
   3. Include a caring, practical **"### ज़रूरी सावधानियां"** section (present Shamgarh weather/spray-time cautions + field & mixing precautions).
   4. End warmly with **2-3 short helpful questions** (e.g., "किसान भाई, और सटीक सलाह के लिए कृपया बताएं:") asking crop age, variety, symptom pattern, or earlier basal doses.
@@ -1644,6 +1645,7 @@ export async function askAiQuestion(
       ttftMs: number | null;
       totalMs: number;
     } | null = null;
+    let bestPartialFallback: { rawText: string; groundingMetadataList: any[] } | null = null;
     let usedSearchTool = false;
     let lastError: any = null;
     let apiCallsCount = 0;
@@ -1657,7 +1659,7 @@ export async function askAiQuestion(
       searchAvailable: false,
       malwaKb
     });
-    const directThinkingLevel = queryMode === 'high_risk' ? 'medium' : 'low';
+    const directThinkingLevel = !hasStrongLocalKb && queryMode === 'high_risk' ? 'medium' : 'low';
 
     const runDirectAttempt = async () => {
       const directModels = getPrioritizedModels([
@@ -1676,8 +1678,8 @@ export async function askAiQuestion(
             systemInstruction: directInstruction,
             useSearch: false,
             thinkingLevel: directThinkingLevel,
-            firstChunkTimeoutMs: queryMode === 'high_risk' ? 20000 : 14000,
-            inactivityTimeoutMs: 18000,
+            firstChunkTimeoutMs: 22000,
+            inactivityTimeoutMs: 35000,
             externalSignal: callbacks?.signal,
             onTextUpdate: callbacks?.onChunk
           });
@@ -1688,6 +1690,12 @@ export async function askAiQuestion(
           }
         } catch (err: any) {
           lastError = err;
+          if (err?.partialText && (!bestPartialFallback || err.partialText.length > bestPartialFallback.rawText.length)) {
+            bestPartialFallback = {
+              rawText: err.partialText,
+              groundingMetadataList: Array.isArray(err.partialGrounding) ? err.partialGrounding : []
+            };
+          }
           if (isFatalChatError(err, callbacks?.signal)) {
             throw err;
           }
@@ -1725,8 +1733,8 @@ export async function askAiQuestion(
             systemInstruction: searchInstruction,
             useSearch: true,
             thinkingLevel: searchThinkingLevel,
-            firstChunkTimeoutMs: queryMode === 'high_risk' ? 24000 : 14000,
-            inactivityTimeoutMs: 18000,
+            firstChunkTimeoutMs: queryMode === 'high_risk' ? 28000 : 20000,
+            inactivityTimeoutMs: 35000,
             externalSignal: callbacks?.signal,
             onTextUpdate: callbacks?.onChunk
           });
@@ -1737,6 +1745,12 @@ export async function askAiQuestion(
           }
         } catch (searchErr: any) {
           lastError = searchErr;
+          if (searchErr?.partialText && (!bestPartialFallback || searchErr.partialText.length > bestPartialFallback.rawText.length)) {
+            bestPartialFallback = {
+              rawText: searchErr.partialText,
+              groundingMetadataList: Array.isArray(searchErr.partialGrounding) ? searchErr.partialGrounding : []
+            };
+          }
           if (isFatalChatError(searchErr, callbacks?.signal)) {
             throw searchErr;
           }
@@ -1765,50 +1779,62 @@ export async function askAiQuestion(
       }
     }
 
-    // 3. Final non-streaming safety fallback if all streaming connections stalled on mobile network
+    // 3. Complete non-streaming fallback if streaming stalled mid-way or failed on mobile network
     if (!result?.rawText?.trim() && !callbacks?.signal?.aborted) {
-      const backupModel = getPrioritizedModels([FALLBACK_GEMINI_MODEL, TERTIARY_GEMINI_MODEL])[0];
-      callbacks?.onStatus?.('कृषि उत्तर तैयार हो रहा है...');
-      apiCallsCount += 1;
-      const nonStreamController = new AbortController();
-      const onExtAbort = () => nonStreamController.abort('AI_REQUEST_CANCELLED');
-      callbacks?.signal?.addEventListener('abort', onExtAbort, { once: true });
-      const nonStreamTimer = setTimeout(() => nonStreamController.abort('AI_REQUEST_TIMEOUT'), 25000);
-      try {
-        const nonStreamStarted = performance.now();
-        const resp = await raceWithAbort(
-          ai.models.generateContent({
-            model: backupModel,
-            contents,
-            config: {
-              systemInstruction: directInstruction,
-              abortSignal: nonStreamController.signal,
-              ...(!backupModel.includes('lite')
-                ? { thinkingConfig: { thinkingLevel: queryMode === 'high_risk' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW } }
-                : {})
-            }
-          }),
-          nonStreamController.signal
-        );
-        const textOut = typeof resp?.text === 'string' ? resp.text.trim() : '';
-        if (textOut) {
-          result = {
-            rawText: textOut,
-            groundingMetadataList: [],
-            ttftMs: Math.round(performance.now() - nonStreamStarted),
-            totalMs: Math.round(performance.now() - nonStreamStarted)
-          };
-          usedSearchTool = false;
+      const backupModels = getPrioritizedModels([PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL, TERTIARY_GEMINI_MODEL]);
+      for (const backupModel of backupModels) {
+        callbacks?.onStatus?.('कृषि उत्तर तैयार हो रहा है...');
+        apiCallsCount += 1;
+        const nonStreamController = new AbortController();
+        const onExtAbort = () => nonStreamController.abort('AI_REQUEST_CANCELLED');
+        callbacks?.signal?.addEventListener('abort', onExtAbort, { once: true });
+        const nonStreamTimer = setTimeout(() => nonStreamController.abort('AI_REQUEST_TIMEOUT'), 40000);
+        try {
+          const nonStreamStarted = performance.now();
+          const resp = await raceWithAbort(
+            ai.models.generateContent({
+              model: backupModel,
+              contents,
+              config: {
+                systemInstruction: directInstruction,
+                abortSignal: nonStreamController.signal,
+                ...(!backupModel.includes('lite')
+                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                  : {})
+              }
+            }),
+            nonStreamController.signal
+          );
+          const textOut = typeof resp?.text === 'string' ? resp.text.trim() : '';
+          if (textOut) {
+            result = {
+              rawText: textOut,
+              groundingMetadataList: [],
+              ttftMs: Math.round(performance.now() - nonStreamStarted),
+              totalMs: Math.round(performance.now() - nonStreamStarted)
+            };
+            usedSearchTool = false;
+            break;
+          }
+        } catch (err: any) {
+          lastError = err;
+          if (isFatalChatError(err, callbacks?.signal)) {
+            throw err;
+          }
+        } finally {
+          clearTimeout(nonStreamTimer);
+          callbacks?.signal?.removeEventListener('abort', onExtAbort);
         }
-      } catch (err: any) {
-        lastError = err;
-        if (isFatalChatError(err, callbacks?.signal)) {
-          throw err;
-        }
-      } finally {
-        clearTimeout(nonStreamTimer);
-        callbacks?.signal?.removeEventListener('abort', onExtAbort);
       }
+    }
+
+    if (!result?.rawText?.trim() && bestPartialFallback?.rawText?.trim()) {
+      result = {
+        rawText: `${bestPartialFallback.rawText}...\n\n*(नेटवर्क रुकने के कारण उत्तर अधूरा रहा। पूरा उत्तर पाने के लिए नीचे "पूरा उत्तर दें" लिखें।)*`,
+        groundingMetadataList: bestPartialFallback.groundingMetadataList,
+        ttftMs: null,
+        totalMs: Math.round(performance.now() - requestStartAt)
+      };
     }
 
     const postProcessStartAt = performance.now();
