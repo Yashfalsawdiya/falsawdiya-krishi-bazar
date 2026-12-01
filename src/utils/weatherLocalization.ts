@@ -168,6 +168,55 @@ export function formatWeatherTime(dateInput: Date | string | number, lang: strin
   }
 }
 
+export function formatDesiTimeHindi(dateInput: Date | string | number, includeMinutes: boolean = false): string {
+  try {
+    let h24: number | null = null;
+    let min = 0;
+
+    if (typeof dateInput === 'string') {
+      const isoMatch = dateInput.match(/T(\d{1,2}):(\d{2})/);
+      if (isoMatch) {
+        h24 = parseInt(isoMatch[1], 10);
+        min = parseInt(isoMatch[2], 10);
+      } else {
+        const clockMatch = dateInput.trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+        if (clockMatch) {
+          let h = parseInt(clockMatch[1], 10);
+          min = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
+          const meridiem = clockMatch[3]?.toUpperCase();
+          if (meridiem === 'PM' && h < 12) h += 12;
+          if (meridiem === 'AM' && h === 12) h = 0;
+          h24 = h;
+        }
+      }
+    }
+
+    if (h24 === null) {
+      const date = new Date(dateInput);
+      if (isNaN(date.getTime())) return String(dateInput);
+      h24 = date.getHours();
+      min = date.getMinutes();
+    }
+
+    const period =
+      h24 >= 4 && h24 < 12
+        ? 'सुबह'
+        : h24 >= 12 && h24 < 16
+        ? 'दोपहर'
+        : h24 >= 16 && h24 < 20
+        ? 'शाम'
+        : 'रात';
+
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    if (includeMinutes || min > 0) {
+      return `${period} ${h12}:${String(min).padStart(2, '0')} बजे`;
+    }
+    return `${period} ${h12} बजे`;
+  } catch {
+    return String(dateInput);
+  }
+}
+
 export function formatDayAndFullDateHindi(dateInput: Date | string | number): string {
   const day = formatWeekday(dateInput, 'hi');
   const full = formatHindiDate(parseLocalDate(dateInput));

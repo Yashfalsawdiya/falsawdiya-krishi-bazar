@@ -31,8 +31,8 @@ import {
   WeatherData,
 } from '../services/weatherService';
 import {
+  formatDesiTimeHindi,
   formatVisibilityHindi,
-  formatWeatherTime,
   formatWeekday,
   getHindiCondition,
   getWindDirectionHindi,
@@ -41,11 +41,11 @@ import {
 import { formatHindiDate, formatHindiDateTime, formatHindiTime } from '../lib/dateUtils';
 import {
   getDailyRiskMap,
-  getFarmerWeatherAdvice,
   getNext24hRainMm,
+  getSimpleWeatherSummary,
 } from '../utils/agriWeatherEngine';
 import { OfficialWarningBanner } from '../components/weather/OfficialWarningBanner';
-import { FarmerWeatherAdviceCard } from '../components/weather/FarmerWeatherAdviceCard';
+import { SimpleWeatherSummaryCard } from '../components/weather/SimpleWeatherSummaryCard';
 import { cn } from '../lib/utils';
 
 const DEFAULT_COORDS = {
@@ -212,9 +212,9 @@ const Weather: React.FC = () => {
     return getDailyRiskMap(weather);
   }, [weather]);
 
-  const farmerAdvice = useMemo(() => {
+  const simpleWeatherSummary = useMemo(() => {
     if (!weather) return null;
-    return getFarmerWeatherAdvice(weather, warnings);
+    return getSimpleWeatherSummary(weather, warnings);
   }, [weather, warnings]);
 
   if (loading) {
@@ -254,8 +254,8 @@ const Weather: React.FC = () => {
   const heroConditionText = getHindiCondition(weather.condition, weather.weatherCode);
   const HeroIcon = getConditionIcon(heroConditionText, weather.weatherCode, isNowNight);
   const heroSurface = getHeroIconSurface(heroConditionText, weather.weatherCode, isNowNight);
-  const sunriseText = weather.sunrise ? formatWeatherTime(weather.sunrise, 'hi') : '';
-  const sunsetText = weather.sunset ? formatWeatherTime(weather.sunset, 'hi') : '';
+  const sunriseText = weather.sunrise ? formatDesiTimeHindi(weather.sunrise, true) : '';
+  const sunsetText = weather.sunset ? formatDesiTimeHindi(weather.sunset, true) : '';
 
   const isFetchedToday = weather.fetchedAt
     ? new Date(weather.fetchedAt).toDateString() === new Date().toDateString()
@@ -487,7 +487,7 @@ const Weather: React.FC = () => {
                   {weather.isFallback ? '—' : (
                     <>
                       {next24hRainMm}
-                      <span className="text-xs font-semibold text-gray-500 ml-1">mm</span>
+                      <span className="text-xs font-semibold text-gray-500 ml-1">मिमी</span>
                     </>
                   )}
                 </p>
@@ -495,18 +495,18 @@ const Weather: React.FC = () => {
                   {weather.isFallback
                     ? 'डेटा अनुपलब्ध'
                     : next24hRainMm >= 5
-                    ? 'सिंचाई व स्प्रे रोकें'
+                    ? 'बारिश संभव'
                     : next24hRainMm > 0
-                    ? 'हल्की बूंदाबांदी संकेत'
-                    : 'शुष्क 24 घंटे'}
+                    ? 'हल्की बूंदाबांदी'
+                    : 'बारिश नहीं'}
                 </p>
               </div>
             </div>
 
-            {/* 4. Dew Point */}
+            {/* 4. Dew Condition (Simple Hindi) */}
             <div className="bg-white p-3.5 sm:p-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-medium text-gray-500 truncate">ओसांक (Dew Point)</span>
+                <span className="text-[11.5px] font-medium text-gray-500 truncate">ओस की स्थिति</span>
                 <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
                   <Thermometer className="w-3.5 h-3.5 stroke-[2]" />
                 </span>
@@ -524,8 +524,8 @@ const Weather: React.FC = () => {
                   {weather.dewPoint === undefined
                     ? 'डेटा अनुपलब्ध'
                     : weather.temp - weather.dewPoint <= 2.5
-                    ? 'सुबह ओस संभव'
-                    : 'सामान्य ओसांक'}
+                    ? 'सुबह पत्तियों पर ओस'
+                    : 'हल्की या कम ओस'}
                 </p>
               </div>
             </div>
@@ -547,15 +547,15 @@ const Weather: React.FC = () => {
                     ? 'डेटा अनुपलब्ध'
                     : weather.visibility < 1500
                     ? 'कोहरा / धुंध प्रभाव'
-                    : 'साफ दृश्यता'}
+                    : 'साफ दिख रहा है'}
                 </p>
               </div>
             </div>
 
-            {/* 6. Evapotranspiration (ET0) */}
+            {/* 6. Soil Moisture Evaporation (Simple Hindi) */}
             <div className="bg-white p-3.5 sm:p-4 flex flex-col justify-between gap-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11.5px] font-medium text-gray-500 truncate">वाष्पीकरण (ET₀)</span>
+                <span className="text-[11.5px] font-medium text-gray-500 truncate">ज़मीन से नमी सूखना</span>
                 <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
                   <Gauge className="w-3.5 h-3.5 stroke-[2]" />
                 </span>
@@ -565,7 +565,7 @@ const Weather: React.FC = () => {
                   {weather.et0 !== undefined ? (
                     <>
                       {weather.et0}
-                      <span className="text-xs font-semibold text-gray-500 ml-1">mm/दिन</span>
+                      <span className="text-xs font-semibold text-gray-500 ml-1">मिमी/दिन</span>
                     </>
                   ) : '—'}
                 </p>
@@ -573,10 +573,10 @@ const Weather: React.FC = () => {
                   {weather.et0 === undefined
                     ? 'डेटा अनुपलब्ध'
                     : weather.et0 >= 5
-                    ? 'तेज नमी खपत'
+                    ? 'ज़मीन जल्दी सूखेगी'
                     : weather.et0 <= 2.5
-                    ? 'कम नमी हानि'
-                    : 'मध्यम वाष्पन'}
+                    ? 'नमी कम सूखेगी'
+                    : 'सामान्य सूखाव'}
                 </p>
               </div>
             </div>
@@ -600,7 +600,7 @@ const Weather: React.FC = () => {
             {weather.hourly.map((hour, idx) => {
               const condText = getHindiCondition(hour.condition, hour.weatherCode);
               const IconComp = getConditionIcon(condText, hour.weatherCode, hour.isNight);
-              const formattedTime = hour.timeIso ? formatWeatherTime(hour.timeIso, 'hi') : hour.time;
+              const formattedTime = formatDesiTimeHindi(hour.timeIso || hour.time, false);
               const isRainAlert =
                 hour.rainProb >= 40 || (hour.rainMm !== undefined && hour.rainMm >= 0.5);
               const isFog = hour.weatherCode === 45 || hour.weatherCode === 48;
@@ -609,7 +609,7 @@ const Weather: React.FC = () => {
                 <div
                   key={hour.timeIso || idx}
                   className={cn(
-                    'flex-[0_0_98px] snap-start rounded-2xl p-3 flex flex-col items-center justify-between gap-2 border bg-white tabular-nums',
+                    'flex-[0_0_108px] snap-start rounded-2xl p-3 flex flex-col items-center justify-between gap-2 border bg-white tabular-nums',
                     isRainAlert
                       ? 'border-sky-300 bg-sky-50/40'
                       : isFog
@@ -643,8 +643,10 @@ const Weather: React.FC = () => {
                   </span>
 
                   <div className="text-[10px] text-gray-500 text-center whitespace-nowrap">
-                    {hour.rainProb >= 25
-                      ? `वर्षा ${hour.rainProb}%`
+                    {hour.rainProb >= 55
+                      ? 'बारिश संभव'
+                      : hour.rainProb >= 25
+                      ? 'हल्की बूंदाबांदी'
                       : hour.windSpeed !== undefined
                       ? `हवा ${hour.windSpeed} km/h`
                       : ''}
@@ -724,15 +726,20 @@ const Weather: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-gray-500">
                       {(item.rainProb !== undefined && item.rainProb >= 20) || (item.rainMm !== undefined && item.rainMm > 0) ? (
                         <span className="text-sky-700 font-medium">
-                          वर्षा: {item.rainProb ?? 0}%{item.rainMm ? ` (${item.rainMm} mm)` : ''}
+                          {(item.rainMm ?? 0) >= 20
+                            ? 'तेज बारिश संभव'
+                            : (item.rainMm ?? 0) >= 5 || (item.rainProb ?? 0) >= 55
+                            ? 'बारिश संभव'
+                            : 'हल्की बारिश संभव'}
+                          {item.rainMm && item.rainMm > 0 ? ` (~${item.rainMm} मिमी)` : ''}
                         </span>
                       ) : (
-                        <span>शुष्क मौसम</span>
+                        <span>बारिश नहीं</span>
                       )}
                       {item.windGustsMax !== undefined && item.windGustsMax >= 25 && (
                         <>
                           <span className="text-gray-300">·</span>
-                          <span>झोंका {item.windGustsMax} km/h</span>
+                          <span>तेज हवा {item.windGustsMax} km/h</span>
                         </>
                       )}
                     </div>
@@ -755,8 +762,8 @@ const Weather: React.FC = () => {
         </div>
       </section>
 
-      {/* Weather-Responsive Farmer Advice Card */}
-      {farmerAdvice && <FarmerWeatherAdviceCard advice={farmerAdvice} />}
+      {/* Plain Everyday Hindi Full-Day & 7-Day Weather Summary */}
+      {simpleWeatherSummary && <SimpleWeatherSummaryCard summary={simpleWeatherSummary} />}
     </div>
   );
 };

@@ -2550,3 +2550,142 @@ ${photoContextInstruction}
   }
 }
 
+const weatherSpeechAudioCache = new Map<string, string>();
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function buildWavBlobUrl(base64Data: string, mimeType?: string): string {
+  const rawBytes = base64ToUint8Array(base64Data);
+  const isAlreadyWav =
+    mimeType?.toLowerCase().includes("wav") ||
+    base64Data.startsWith("UklGR"); // "RIFF" header in base64
+
+  if (isAlreadyWav) {
+    const ab = new ArrayBuffer(rawBytes.byteLength);
+    new Uint8Array(ab).set(rawBytes);
+    const blob = new Blob([ab], { type: "audio/wav" });
+    return URL.createObjectURL(blob);
+  }
+
+  // Wrap headerless 24kHz mono 16-bit PCM with a standard 44-byte RIFF/WAV header
+  const sampleRate = 24000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const dataSize = rawBytes.byteLength;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * (bitsPerSample / 8), true);
+  view.setUint16(32, numChannels * (bitsPerSample / 8), true);
+  view.setUint16(34, bitsPerSample, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataSize, true);
+  new Uint8Array(buffer, 44).set(rawBytes);
+
+  const blob = new Blob([buffer], { type: "audio/wav" });
+  return URL.createObjectURL(blob);
+}
+
+/**
+ * Generates natural human-like Hindi audio for the Weather Summary card using the farmer's own
+ * Gemini API key (zero server cost). Uses the same "Zephyr" voice persona as AI Krishi Call.
+ * Returns null cleanly on missing key or any failure so the UI can silently fall back to system TTS.
+ */
+export async function generateHindiWeatherSpeech(
+  spokenText: string,
+  userApiKey?: string
+): Promise<string | null> {
+  const ai = getAI(userApiKey);
+  if (!ai) return null;
+
+  const cleanText = spokenText.trim();
+  if (!cleanText) return null;
+
+  const cacheKey = `${userApiKey?.slice(-6) || "k"}:${cleanText}`;
+  const cachedUrl = weatherSpeechAudioCache.get(cacheKey);
+  if (cachedUrl) {
+    return cachedUrl;
+  }
+
+  const ttsModels = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
+
+  for (const model of ttsModels) {
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("TTS_TIMEOUT")), 12000)
+      );
+
+      const apiPromise = ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: cleanText,
+                speechMetadata: {
+                  style: "Warm, empathetic, natural Indian Hindi narrator speaking clearly and calmly for farmers with smooth natural pauses",
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: "Zephyr" },
+            },
+          },
+        },
+      });
+
+      const response = await Promise.race([apiPromise, timeoutPromise]);
+      const parts = response?.candidates?.[0]?.content?.parts || [];
+      const audioPart = parts.find((p: any) => p?.inlineData?.data);
+      const base64Audio = audioPart?.inlineData?.data;
+      const mimeType = audioPart?.inlineData?.mimeType;
+
+      if (base64Audio) {
+        const wavUrl = buildWavBlobUrl(base64Audio, mimeType);
+        if (weatherSpeechAudioCache.size >= 6) {
+          const oldestKey = weatherSpeechAudioCache.keys().next().value;
+          if (oldestKey) {
+            const oldUrl = weatherSpeechAudioCache.get(oldestKey);
+            if (oldUrl) URL.revokeObjectURL(oldUrl);
+            weatherSpeechAudioCache.delete(oldestKey);
+          }
+        }
+        weatherSpeechAudioCache.set(cacheKey, wavUrl);
+        return wavUrl;
+      }
+    } catch (err: any) {
+      console.warn(`[WeatherTTS] ${model} fallback notice:`, err?.message || err);
+    }
+  }
+
+  return null;
+}
+
+
