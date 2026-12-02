@@ -1224,8 +1224,8 @@ const MandiBhav: React.FC = () => {
                   </p>
                   <p className="text-[10px] text-gray-600 font-medium leading-relaxed">
                     {isHindi 
-                      ? 'दिखाए गए मंडी भाव इंटरनेट स्रोतों (Agmarknet, Mandi Pulse) एवं विश्वसनीय स्थानीय रिपोर्टर्स से संकलित हैं। बाजार उतार-चढ़ाव के कारण कीमतें हर मिनट बदल सकती हैं। मंडी में फसल बेचने से पहले स्थानीय रूप से भावों की पुष्टि ज़रूर करें। हम किसी भी वित्तीय नुकसान के लिए उत्तरदायी नहीं हैं।' 
-                      : 'Market rates are compiled from official sources (Agmarknet, MandiPulse) and verified local market reporters. Market prices fluctuate depending on arrival quality and auction dynamics. Please verify locally before transacting.'}
+                      ? 'दिखाए गए मंडी भाव इंटरनेट स्रोतों एवं विश्वसनीय स्थानीय रिपोर्टर्स से संकलित हैं। बाजार उतार-चढ़ाव के कारण कीमतें हर मिनट बदल सकती हैं। मंडी में फसल बेचने से पहले स्थानीय रूप से भावों की पुष्टि ज़रूर करें। हम किसी भी वित्तीय नुकसान के लिए उत्तरदायी नहीं हैं।' 
+                      : 'Market rates are compiled from internet sources and verified local reporters. Prices may change every minute due to market fluctuations. Please verify rates locally before selling your crop in the mandi. We are not responsible for any financial loss.'}
                   </p>
                 </div>
               </div>

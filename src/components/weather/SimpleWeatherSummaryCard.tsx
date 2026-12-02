@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
   CheckCircle2,
   CloudRain,
@@ -11,13 +11,8 @@ import {
   CalendarDays,
   Clock,
   Info,
-  Volume2,
-  Square,
-  Loader2,
 } from 'lucide-react';
 import type { SimpleWeatherSummary, WeatherSummaryTone } from '../../utils/agriWeatherEngine';
-import { generateHindiWeatherSpeech } from '../../services/gemini';
-import useAiGuard from '../../hooks/useAiGuard';
 import { formatHindiDate } from '../../lib/dateUtils';
 import { cn } from '../../lib/utils';
 
@@ -34,7 +29,6 @@ const TONE_THEME: Record<
     iconBox: string;
     stepBadge: string;
     weekLabel: string;
-    listenBtn: string;
     Icon: React.ElementType;
   }
 > = {
@@ -45,7 +39,6 @@ const TONE_THEME: Record<
     iconBox: 'bg-white/12 border-white/20 text-emerald-100',
     stepBadge: 'bg-emerald-50 text-[#2D5A27]',
     weekLabel: 'text-[#2D5A27]',
-    listenBtn: 'bg-[#2D5A27] hover:bg-[#23481E] text-white border-[#2D5A27]',
     Icon: Sun,
   },
   rain: {
@@ -55,7 +48,6 @@ const TONE_THEME: Record<
     iconBox: 'bg-white/12 border-white/20 text-sky-100',
     stepBadge: 'bg-sky-50 text-sky-700',
     weekLabel: 'text-sky-800',
-    listenBtn: 'bg-sky-700 hover:bg-sky-800 text-white border-sky-700',
     Icon: CloudRain,
   },
   cold: {
@@ -65,7 +57,6 @@ const TONE_THEME: Record<
     iconBox: 'bg-white/12 border-white/20 text-indigo-100',
     stepBadge: 'bg-indigo-50 text-indigo-700',
     weekLabel: 'text-indigo-800',
-    listenBtn: 'bg-indigo-700 hover:bg-indigo-800 text-white border-indigo-700',
     Icon: Snowflake,
   },
   fog: {
@@ -75,7 +66,6 @@ const TONE_THEME: Record<
     iconBox: 'bg-white/12 border-white/20 text-slate-100',
     stepBadge: 'bg-slate-100 text-slate-700',
     weekLabel: 'text-slate-800',
-    listenBtn: 'bg-slate-800 hover:bg-slate-900 text-white border-slate-800',
     Icon: CloudFog,
   },
   heat: {
@@ -85,7 +75,6 @@ const TONE_THEME: Record<
     iconBox: 'bg-white/12 border-white/20 text-amber-100',
     stepBadge: 'bg-amber-50 text-amber-700',
     weekLabel: 'text-amber-800',
-    listenBtn: 'bg-amber-700 hover:bg-amber-800 text-white border-amber-700',
     Icon: ThermometerSun,
   },
   wind: {
@@ -95,7 +84,6 @@ const TONE_THEME: Record<
     iconBox: 'bg-white/12 border-white/20 text-amber-100',
     stepBadge: 'bg-amber-50 text-amber-800',
     weekLabel: 'text-amber-800',
-    listenBtn: 'bg-amber-800 hover:bg-amber-900 text-white border-amber-800',
     Icon: Wind,
   },
   alert: {
@@ -105,158 +93,15 @@ const TONE_THEME: Record<
     iconBox: 'bg-white/12 border-white/20 text-rose-100',
     stepBadge: 'bg-rose-50 text-rose-700',
     weekLabel: 'text-rose-800',
-    listenBtn: 'bg-rose-700 hover:bg-rose-800 text-white border-rose-700',
     Icon: AlertTriangle,
   },
 };
 
-function toSpokenHindiText(summary: SimpleWeatherSummary): string {
-  const raw = [
-    `नमस्ते किसान भाई। ${summary.title}।`,
-    summary.todayLead,
-    'आज के पूरे दिन का हाल:',
-    ...summary.todayPoints.map((p) => `${p.label}: ${p.text}`),
-    'अगले आने वाले 7 दिनों की संभावना:',
-    ...summary.weekPoints.map((p) => `${p.label}: ${p.text}`),
-  ].join(' ');
-
-  return raw
-    .replace(/°C/g, ' डिग्री')
-    .replace(/km\/h/g, ' किलोमीटर प्रति घंटा')
-    .replace(/\bmm\b/g, ' मिलीमीटर')
-    .replace(/%/g, ' प्रतिशत')
-    .replace(/–/g, ' से ')
-    .replace(/~/g, 'लगभग ');
-}
-
-function pickBestSystemHindiVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
-  const hindiVoices = voices.filter((v) => v.lang?.toLowerCase().startsWith('hi'));
-  if (hindiVoices.length === 0) return undefined;
-
-  // Prefer online / neural / natural Hindi voices over basic offline voices
-  const preferred = hindiVoices.find((v) =>
-    /google|natural|neural|online|swara|madhur|lekha/i.test(v.name)
-  );
-  return preferred || hindiVoices[0];
-}
-
 export const SimpleWeatherSummaryCard: React.FC<SimpleWeatherSummaryCardProps> = ({ summary }) => {
-  const { apiKey } = useAiGuard();
-  const [speechState, setSpeechState] = useState<'idle' | 'loading' | 'speaking'>('idle');
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const requestCancelledRef = useRef(false);
-
-  const canUseBrowserSpeech =
-    typeof window !== 'undefined' &&
-    'speechSynthesis' in window &&
-    typeof SpeechSynthesisUtterance !== 'undefined';
-
-  const canSpeak = Boolean(apiKey) || canUseBrowserSpeech;
-
   const theme = TONE_THEME[summary.tone];
   const IconComp = theme.Icon;
   const StatusIcon = summary.tone === 'alert' ? AlertTriangle : CheckCircle2;
   const todayDateLabel = formatHindiDate(new Date());
-
-  const stopAllSpeech = useCallback(() => {
-    requestCancelledRef.current = true;
-    if (audioRef.current) {
-      audioRef.current.onplaying = null;
-      audioRef.current.onended = null;
-      audioRef.current.onerror = null;
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
-      audioRef.current = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setSpeechState('idle');
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopAllSpeech();
-    };
-  }, [summary, stopAllSpeech]);
-
-  const speakWithBrowserVoice = useCallback((spokenText: string) => {
-    if (!canUseBrowserSpeech) {
-      setSpeechState('idle');
-      return;
-    }
-
-    try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(spokenText);
-      utterance.lang = 'hi-IN';
-      utterance.rate = 0.9;
-      utterance.pitch = 1.02;
-
-      const bestVoice = pickBestSystemHindiVoice(window.speechSynthesis.getVoices());
-      if (bestVoice) {
-        utterance.voice = bestVoice;
-      }
-
-      utterance.onstart = () => setSpeechState('speaking');
-      utterance.onend = () => setSpeechState('idle');
-      utterance.onerror = () => setSpeechState('idle');
-
-      setSpeechState('speaking');
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      setSpeechState('idle');
-    }
-  }, [canUseBrowserSpeech]);
-
-  const handleToggleSpeech = async () => {
-    if (!canSpeak) return;
-
-    if (speechState !== 'idle') {
-      stopAllSpeech();
-      return;
-    }
-
-    requestCancelledRef.current = false;
-    const spokenText = toSpokenHindiText(summary);
-
-    // Priority: Farmer's personal Gemini API Key -> natural Zephyr neural voice (zero server cost)
-    // Silently falls back to system voice without any popup if no key or if TTS fails.
-    if (apiKey) {
-      setSpeechState('loading');
-      // Create Audio element synchronously inside tap gesture for mobile autoplay compatibility
-      const audioEl = new Audio();
-      audioRef.current = audioEl;
-
-      const wavUrl = await generateHindiWeatherSpeech(spokenText, apiKey);
-      if (requestCancelledRef.current) {
-        return;
-      }
-
-      if (wavUrl) {
-        try {
-          audioEl.src = wavUrl;
-          audioEl.onplaying = () => setSpeechState('speaking');
-          audioEl.onended = () => setSpeechState('idle');
-          audioEl.onerror = () => {
-            if (!requestCancelledRef.current) {
-              speakWithBrowserVoice(spokenText);
-            }
-          };
-          await audioEl.play();
-          setSpeechState('speaking');
-          return;
-        } catch {
-          // If mobile browser blocked async audio.play(), fall back seamlessly
-          audioRef.current = null;
-        }
-      }
-    }
-
-    if (!requestCancelledRef.current) {
-      speakWithBrowserVoice(spokenText);
-    }
-  };
 
   return (
     <section aria-label="सरल हिंदी मौसम सारांश">
@@ -295,42 +140,11 @@ export const SimpleWeatherSummaryCard: React.FC<SimpleWeatherSummaryCardProps> =
           </div>
         </div>
 
-        {/* Lead Today Summary + Voice Read-Aloud Control */}
-        <div className="bg-white px-5 py-4.5 sm:px-7 sm:py-5 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-          <p className="text-[14px] sm:text-[15.5px] text-gray-800 leading-relaxed font-medium flex-1">
+        {/* Lead Today Summary */}
+        <div className="bg-white px-5 py-4.5 sm:px-7 sm:py-5 border-b border-gray-100">
+          <p className="text-[14px] sm:text-[15.5px] text-gray-800 leading-relaxed font-medium">
             {summary.todayLead}
           </p>
-
-          {canSpeak && (
-            <button
-              type="button"
-              onClick={handleToggleSpeech}
-              aria-pressed={speechState !== 'idle'}
-              className={cn(
-                'inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl border text-xs sm:text-[13px] font-bold shadow-xs active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-center',
-                speechState === 'speaking'
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600'
-                  : theme.listenBtn
-              )}
-            >
-              {speechState === 'loading' ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>आवाज़ तैयार हो रही है...</span>
-                </>
-              ) : speechState === 'speaking' ? (
-                <>
-                  <Square className="w-3.5 h-3.5 fill-current shrink-0" />
-                  <span>सुनना रोकें</span>
-                </>
-              ) : (
-                <>
-                  <Volume2 className="w-4 h-4 shrink-0" />
-                  <span>मौसम सुनें</span>
-                </>
-              )}
-            </button>
-          )}
         </div>
 
         {/* Part 1: Today's Full-Day Breakdown (Morning, Afternoon, Wind/Rain, Night) */}
