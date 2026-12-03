@@ -11,8 +11,25 @@ export interface FriendlyError {
 }
 
 export const getFriendlyAiError = (error: any): FriendlyError => {
-  const errorString = error?.message || String(error);
-  
+  const isErrorEvent =
+    (typeof ErrorEvent !== 'undefined' && error instanceof ErrorEvent) ||
+    Object.prototype.toString.call(error) === '[object ErrorEvent]';
+  const isCloseEvent =
+    (typeof CloseEvent !== 'undefined' && error instanceof CloseEvent) ||
+    Object.prototype.toString.call(error) === '[object CloseEvent]';
+
+  const extractedMessage = [
+    error?.message,
+    error?.reason,
+    error?.error?.message,
+    typeof error?.code !== 'undefined' ? `code ${error.code}` : '',
+    typeof error === 'string' ? error : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+
+  const errorString = extractedMessage || String(error || '');
   const lowerStr = errorString.toLowerCase();
 
   // 0. Request Timeout / Abort
@@ -87,23 +104,28 @@ export const getFriendlyAiError = (error: any): FriendlyError => {
     };
   }
 
-  // 4. Invalid API Key - STRICT MATCH ONLY (Never misclassify quota or server load as invalid key)
+  // 4. Invalid / Blocked / Leaked API Key
   if (
-    errorString.includes('API_KEY_INVALID') || 
+    errorString.includes('API_KEY_INVALID') ||
+    errorString.includes('API_KEY_SERVICE_BLOCKED') ||
+    errorString.includes('PERMISSION_DENIED') ||
+    errorString.includes('403') ||
     lowerStr.includes('api key not valid') ||
     lowerStr.includes('api_key_invalid') ||
-    (lowerStr.includes('api key') && (lowerStr.includes('not found') || lowerStr.includes('invalid') || lowerStr.includes('expired')))
+    lowerStr.includes('reported as leaked') ||
+    lowerStr.includes('permission_denied') ||
+    (lowerStr.includes('api key') && (lowerStr.includes('not found') || lowerStr.includes('invalid') || lowerStr.includes('expired') || lowerStr.includes('blocked')))
   ) {
     return {
       type: 'key_invalid',
-      message: 'कृपया अपनी API Key जांचें। Google AI Studio से सही Valid API Key दर्ज करें।',
+      message: 'कृपया अपनी API Key जांचें। Google AI Studio से सही और सक्रिय Gemini API Key दर्ज करें।',
       originalError: error
     };
   }
 
   // 5. Internet / Network Connectivity
   if (
-    !navigator.onLine || 
+    (typeof navigator !== 'undefined' && !navigator.onLine) || 
     errorString.includes('fetch') || 
     errorString.includes('Network Error') ||
     errorString.includes('Failed to fetch')
@@ -115,7 +137,65 @@ export const getFriendlyAiError = (error: any): FriendlyError => {
     };
   }
 
-  // 6. General Server Issues / Payload Too Large
+  // 6. Live API Model / Tool / Setup Errors (WebSocket 1007 / 1008 / 404)
+  if (
+    errorString.includes('1008') ||
+    errorString.includes('NOT_FOUND') ||
+    lowerStr.includes('not supported for bidigeneratecontent') ||
+    (lowerStr.includes('model') && (lowerStr.includes('not found') || lowerStr.includes('not supported')))
+  ) {
+    return {
+      type: 'server',
+      message: 'AI वॉयस कॉल सेवा अभी उपलब्ध नहीं हो पा रही है। कृपया थोड़ी देर बाद "फिर से कोशिश करें" दबाएँ।',
+      originalError: error
+    };
+  }
+
+  if (
+    errorString.includes('1007') ||
+    errorString.includes('INVALID_ARGUMENT') ||
+    lowerStr.includes('invalid argument')
+  ) {
+    return {
+      type: 'server',
+      message: 'वॉयस कॉल की सेटिंग सर्वर से मेल नहीं खाई। कृपया पेज रीफ्रेश करके फिर से कोशिश करें।',
+      originalError: error
+    };
+  }
+
+  // 7. Live WebSocket Transport / Unexpected Closure
+  if (
+    isErrorEvent ||
+    isCloseEvent ||
+    errorString.includes('1006') ||
+    errorString.includes('1011') ||
+    lowerStr.includes('live connection') ||
+    lowerStr.includes('websocket') ||
+    lowerStr.includes('abnormal closure')
+  ) {
+    return {
+      type: 'network',
+      message: 'लाइव वॉयस कॉल सर्वर से जुड़ने में दिक्कत आई। कृपया अपना इंटरनेट जांचें और "फिर से कोशिश करें" दबाएँ।',
+      originalError: error
+    };
+  }
+
+  // 8. Browser Audio / Microphone Hardware Compatibility
+  if (
+    error?.name === 'NotSupportedError' ||
+    error?.name === 'NotReadableError' ||
+    lowerStr.includes('audiocontext') ||
+    lowerStr.includes('samplerate') ||
+    lowerStr.includes('could not start audio source')
+  ) {
+    return {
+      type: 'server',
+      message: 'फोन के माइक या ऑडियो सिस्टम को शुरू करने में दिक्कत आई। कृपया अन्य कॉल/रिकॉर्डिंग ऐप बंद करके Chrome में फिर कोशिश करें।',
+      originalError: error
+    };
+  }
+
+  // 9. General Server Issues / Payload Too Large
   if (
     errorString.includes('413') ||
     lowerStr.includes('payload too large') ||
@@ -140,12 +220,13 @@ export const getFriendlyAiError = (error: any): FriendlyError => {
     };
   }
 
-  // 6. Media / Microphone Permission
+  // 10. Media / Microphone Permission
   if (
+    error?.name === 'NotAllowedError' ||
+    error?.name === 'PermissionDeniedError' ||
     errorString.includes('NotAllowedError') ||
     errorString.includes('PermissionDeniedError') ||
-    errorString.includes('Permission denied') ||
-    errorString.includes('permission denied')
+    lowerStr.includes('permission denied')
   ) {
     return {
       type: 'permission_denied',
