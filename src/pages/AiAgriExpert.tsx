@@ -8,25 +8,9 @@ import { GoogleGenAI, LiveServerMessage, Modality } from "@google/genai";
 import { cn } from '../lib/utils';
 import { getFriendlyAiError } from '../utils/aiErrorHandler';
 
-// Audio constants per Gemini Live API specification:
-// Mic input: 16kHz 16-bit PCM | Model voice output: 24kHz 16-bit PCM
-const INPUT_SAMPLE_RATE = 16000;
-const OUTPUT_SAMPLE_RATE = 24000;
+// Audio constants
+const SAMPLE_RATE = 24000;
 const CHUNK_SIZE = 4096;
-
-interface LiveConnectionProfile {
-  model: string;
-  apiVersion?: string;
-  useTools: boolean;
-}
-
-const LIVE_CONNECTION_PROFILES: LiveConnectionProfile[] = [
-  { model: 'gemini-3.8-live', apiVersion: 'v1beta', useTools: true },
-  { model: 'gemini-3.8-live', apiVersion: 'v1beta', useTools: false },
-  { model: 'gemini-3.8-live', apiVersion: undefined, useTools: false },
-  { model: 'gemini-3.1-flash-live-preview', apiVersion: 'v1beta', useTools: false },
-  { model: 'gemini-3.1-flash-live-preview', apiVersion: 'v1alpha', useTools: false },
-];
 
 const AiAgriExpert: React.FC = () => {
   const { appContent, loading: appLoading } = useAppContext();
@@ -42,6 +26,7 @@ const AiAgriExpert: React.FC = () => {
   const [isCalling, setIsCalling] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const isMutedRef = useRef(false);
+  useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
 
   const isSpeakerOn = true;
   const [isCameraOn, setIsCameraOn] = useState(false);
@@ -56,22 +41,19 @@ const AiAgriExpert: React.FC = () => {
 
   const isCallingRef = useRef(isCalling);
   
-  // Separate 16kHz input & 24kHz output AudioContexts + session refs
-  const inputAudioContextRef = useRef<AudioContext | null>(null);
-  const outputAudioContextRef = useRef<AudioContext | null>(null);
-  const muteGainRef = useRef<GainNode | null>(null);
+  // Refs for audio, video and Gemini session
+  const audioContextRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sessionRef = useRef<any>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const videoIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const errorResetTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const videoIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const audioQueueRef = useRef<Int16Array[]>([]);
   const nextStartTimeRef = useRef(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const isPlayingRef = useRef(false);
-  const callAttemptIdRef = useRef(0);
 
   // Sync refs with state
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
@@ -93,29 +75,26 @@ const AiAgriExpert: React.FC = () => {
     if (videoIntervalRef.current) clearInterval(videoIntervalRef.current);
     
     videoIntervalRef.current = setInterval(() => {
-      if (videoRef.current && canvasRef.current && session && isCameraOnRef.current && statusRef.current === 'connected') {
+      if (videoRef.current && canvasRef.current && session && isCameraOnRef.current) {
         const canvas = canvasRef.current;
         const video = videoRef.current;
         const context = canvas.getContext('2d');
-        if (context && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        if (context && video.readyState >= 2) {
+          // Resize canvas to a reasonable size for the API
           const maxWidth = 640;
           const scale = maxWidth / video.videoWidth;
           canvas.width = maxWidth;
-          canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+          canvas.height = video.videoHeight * scale;
           
           context.drawImage(video, 0, 0, canvas.width, canvas.height);
           const base64Data = canvas.toDataURL('image/jpeg', 0.6).split(',')[1];
           
-          try {
-            session.sendRealtimeInput({
-              video: { data: base64Data, mimeType: 'image/jpeg' }
-            });
-          } catch (videoErr) {
-            console.warn('Video frame send notice:', videoErr);
-          }
+          session.sendRealtimeInput({
+            video: { data: base64Data, mimeType: 'image/jpeg' }
+          });
         }
       }
-    }, 1000); // 1 FPS for stability
+    }, 1000); // 1 FPS for better stability
   }, []);
 
   // Handle Camera Toggle mid-call
@@ -124,8 +103,10 @@ const AiAgriExpert: React.FC = () => {
       if (isCalling && status === 'connected') {
         if (isCameraOn) {
           try {
-            const videoConstraints: MediaTrackConstraints = { facingMode: 'environment' };
-            let videoStream: MediaStream;
+            // Request camera - avoid 'exact' constraint to prevent 'Requested device not found' on desktop/non-conforming devices
+            let videoConstraints: any = { facingMode: 'environment' };
+            
+            let videoStream;
             try {
               videoStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints });
             } catch (e) {
@@ -134,7 +115,7 @@ const AiAgriExpert: React.FC = () => {
             }
             
             const videoTrack = videoStream.getVideoTracks()[0];
-            if (streamRef.current && videoTrack) {
+            if (streamRef.current) {
               streamRef.current.addTrack(videoTrack);
               if (videoRef.current) videoRef.current.srcObject = streamRef.current;
             }
@@ -144,6 +125,7 @@ const AiAgriExpert: React.FC = () => {
             setIsCameraOn(false);
           }
         } else {
+          // Disable camera
           if (streamRef.current) {
             streamRef.current.getVideoTracks().forEach(track => {
               track.stop();
@@ -162,7 +144,6 @@ const AiAgriExpert: React.FC = () => {
   }, [isCameraOn, isCalling, status, startVideoInterval]);
 
   const startTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = setInterval(() => {
       setCallDuration(prev => prev + 1);
     }, 1000);
@@ -181,37 +162,12 @@ const AiAgriExpert: React.FC = () => {
     return `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
   };
 
-  // Downsample Float32 audio from hardware sample rate (e.g. 48kHz/44.1kHz) to 16kHz safely
-  const downsampleFloat32 = (buffer: Float32Array, inputRate: number, targetRate: number): Float32Array => {
-    if (!inputRate || inputRate === targetRate || inputRate < targetRate) {
-      return buffer;
-    }
-    const sampleRateRatio = inputRate / targetRate;
-    const newLength = Math.round(buffer.length / sampleRateRatio);
-    const result = new Float32Array(newLength);
-    let offsetResult = 0;
-    let offsetBuffer = 0;
-    while (offsetResult < result.length) {
-      const nextOffsetBuffer = Math.round((offsetResult + 1) * sampleRateRatio);
-      let accum = 0;
-      let count = 0;
-      for (let i = offsetBuffer; i < nextOffsetBuffer && i < buffer.length; i++) {
-        accum += buffer[i];
-        count++;
-      }
-      result[offsetResult] = count > 0 ? accum / count : 0;
-      offsetResult++;
-      offsetBuffer = nextOffsetBuffer;
-    }
-    return result;
-  };
-
   // Convert Float32Array (browser) to Int16Array (PCM)
   const float32ToInt16 = (buffer: Float32Array) => {
     const buf = new Int16Array(buffer.length);
     for (let i = 0; i < buffer.length; i++) {
-      const clamped = Math.max(-1, Math.min(1, buffer[i]));
-      buf[i] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+        // Normalizing to signed 16-bit PCM
+        buf[i] = Math.max(-32768, Math.min(32767, Math.floor(buffer[i] * 32768)));
     }
     return buf.buffer;
   };
@@ -233,67 +189,75 @@ const AiAgriExpert: React.FC = () => {
       try {
         source.stop();
         source.disconnect();
-      } catch {
-        // Source already ended
+      } catch (e) {
+        // Source already ended or was not started
       }
     });
     activeSourcesRef.current = [];
-    nextStartTimeRef.current = 0;
-    isPlayingRef.current = false;
   }, []);
 
-  // Schedule 24kHz PCM chunk directly onto output AudioContext for gapless, natural Hindi playback
-  const scheduleAudioChunk = useCallback((pcmData: Int16Array) => {
-    const outputCtx = outputAudioContextRef.current;
-    if (!outputCtx || !isSpeakerOn || pcmData.length === 0) {
+  // Play PCM audio chunks with scheduled timing to prevent gaps
+  const playNextChunk = useCallback(async () => {
+    if (audioQueueRef.current.length === 0 || !isSpeakerOn || !audioContextRef.current) {
+      isPlayingRef.current = false;
       return;
     }
 
-    const float32Data = new Float32Array(pcmData.length);
-    for (let i = 0; i < pcmData.length; i++) {
-      float32Data[i] = pcmData[i] / 32768.0;
-    }
-
-    const audioBuffer = outputCtx.createBuffer(1, float32Data.length, OUTPUT_SAMPLE_RATE);
-    audioBuffer.getChannelData(0).set(float32Data);
-
-    const source = outputCtx.createBufferSource();
-    source.buffer = audioBuffer;
-    source.connect(outputCtx.destination);
-
-    const now = outputCtx.currentTime;
-    const startTime = Math.max(now + 0.02, nextStartTimeRef.current);
-
-    source.start(startTime);
-    nextStartTimeRef.current = startTime + audioBuffer.duration;
     isPlayingRef.current = true;
-    activeSourcesRef.current.push(source);
-
-    source.onended = () => {
-      activeSourcesRef.current = activeSourcesRef.current.filter(src => src !== source);
-      if (activeSourcesRef.current.length === 0) {
-        isPlayingRef.current = false;
-        if (outputAudioContextRef.current && nextStartTimeRef.current < outputAudioContextRef.current.currentTime) {
-          nextStartTimeRef.current = 0;
-        }
+    const pcmData = audioQueueRef.current.shift()!;
+    
+    if (audioContextRef.current) {
+      const float32Data = new Float32Array(pcmData.length);
+      for (let i = 0; i < pcmData.length; i++) {
+        float32Data[i] = pcmData[i] / 32768.0;
       }
-    };
+
+      const audioBuffer = audioContextRef.current.createBuffer(1, float32Data.length, SAMPLE_RATE);
+      audioBuffer.getChannelData(0).set(float32Data);
+      
+      const source = audioContextRef.current.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(audioContextRef.current.destination);
+      
+      // Strict scheduling for seamless playback
+      const currentTime = audioContextRef.current.currentTime;
+      let startTime = Math.max(currentTime, nextStartTimeRef.current);
+      
+      // Buffer a tiny bit if we have a gap to prevent audio artifacts
+      if (startTime <= currentTime) {
+        startTime = currentTime + 0.05;
+      }
+
+      source.start(startTime);
+      nextStartTimeRef.current = startTime + audioBuffer.duration;
+
+      // Track active sources so they can be canceled/interrupted
+      activeSourcesRef.current.push(source);
+      source.onended = () => {
+        activeSourcesRef.current = activeSourcesRef.current.filter(src => src !== source);
+        const stillSpeaking = audioQueueRef.current.length > 0 || activeSourcesRef.current.length > 0;
+        if (!stillSpeaking) {
+          isPlayingRef.current = false;
+        }
+      };
+
+      // Handle overlap/interruption
+      if (audioQueueRef.current.length > 0) {
+        setTimeout(playNextChunk, 10);
+      } else {
+        isPlayingRef.current = false;
+      }
+    } else {
+      isPlayingRef.current = false;
+    }
   }, [isSpeakerOn]);
 
-  const endCall = useCallback((preserveError = false) => {
-    callAttemptIdRef.current += 1;
+  const endCall = useCallback(() => {
     stopTimer();
     setIsCalling(false);
-    setStatus(preserveError ? 'error' : 'idle');
-    if (!preserveError) {
-      setError(null);
-    }
-
-    if (errorResetTimeoutRef.current) {
-      clearTimeout(errorResetTimeoutRef.current);
-      errorResetTimeoutRef.current = null;
-    }
-
+    setStatus('idle');
+    
+    // Stop and clear all active speech sources immediately
     stopAllActiveSources();
     
     if (videoIntervalRef.current) {
@@ -302,31 +266,13 @@ const AiAgriExpert: React.FC = () => {
     }
 
     if (sessionRef.current) {
-      try {
-        sessionRef.current.close();
-      } catch {
-        // Ignore close errors
-      }
+      sessionRef.current.close();
       sessionRef.current = null;
     }
     
     if (processorRef.current) {
-      try {
-        processorRef.current.onaudioprocess = null;
-        processorRef.current.disconnect();
-      } catch {
-        // Ignore disconnect errors
-      }
+      processorRef.current.disconnect();
       processorRef.current = null;
-    }
-
-    if (muteGainRef.current) {
-      try {
-        muteGainRef.current.disconnect();
-      } catch {
-        // Ignore disconnect errors
-      }
-      muteGainRef.current = null;
     }
     
     if (streamRef.current) {
@@ -334,21 +280,22 @@ const AiAgriExpert: React.FC = () => {
       streamRef.current = null;
     }
     
-    if (inputAudioContextRef.current) {
-      inputAudioContextRef.current.close().catch(() => {});
-      inputAudioContextRef.current = null;
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(console.error);
+      audioContextRef.current = null;
     }
 
-    if (outputAudioContextRef.current) {
-      outputAudioContextRef.current.close().catch(() => {});
-      outputAudioContextRef.current = null;
-    }
+    audioQueueRef.current = [];
+    nextStartTimeRef.current = 0;
+    isPlayingRef.current = false;
   }, [stopAllActiveSources]);
 
   const requestPermissions = async () => {
     setStatus('requesting_permission');
     setError(null);
     try {
+      // Direct call to getUserMedia within user gesture
+      // Explicitly relax constraints to ensure it works on most devices
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach(track => track.stop());
       setPermissionGranted(true);
@@ -381,32 +328,22 @@ const AiAgriExpert: React.FC = () => {
       return;
     }
 
-    if (errorResetTimeoutRef.current) {
-      clearTimeout(errorResetTimeoutRef.current);
-      errorResetTimeoutRef.current = null;
-    }
-
-    const attemptId = ++callAttemptIdRef.current;
     setIsCalling(true);
     setStatus('connecting');
     setError(null);
     setCallDuration(0);
 
     try {
-      // 1. Setup Media First (Required within user gesture on mobile browsers)
-      const audioConstraints: MediaTrackConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      };
-      const videoConstraints: boolean | MediaTrackConstraints = isCameraOn
-        ? { facingMode: 'environment' }
-        : false;
+      // 1. Setup Media First (Required for User Gesture context)
+      let videoConstraints: any = false;
+      if (isCameraOn) {
+        videoConstraints = { facingMode: 'environment' };
+      }
 
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ 
-          audio: audioConstraints, 
+          audio: true, 
           video: videoConstraints 
         });
       } catch (innerErr: any) {
@@ -420,15 +357,15 @@ const AiAgriExpert: React.FC = () => {
         }
 
         console.warn("Retrying media with relaxed constraints notice:", innerErr?.message || innerErr);
-        stream = await navigator.mediaDevices.getUserMedia({ 
-          audio: true, 
-          video: isCameraOn ? true : false
-        });
-      }
-
-      if (attemptId !== callAttemptIdRef.current) {
-        stream.getTracks().forEach(t => t.stop());
-        return;
+        // If fails due to constraints, try just audio first, or fallback to any video
+        if (isCameraOn) {
+          stream = await navigator.mediaDevices.getUserMedia({ 
+            audio: true, 
+            video: true 
+          });
+        } else {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
       }
 
       streamRef.current = stream;
@@ -437,45 +374,24 @@ const AiAgriExpert: React.FC = () => {
       }
       setPermissionGranted(true);
 
-      // 2. Setup separate 16kHz input and 24kHz output AudioContexts (prevents mobile Android hardware conflicts)
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      let inputCtx: AudioContext;
-      try {
-        inputCtx = new AudioCtx({ sampleRate: INPUT_SAMPLE_RATE });
-      } catch {
-        inputCtx = new AudioCtx();
+      // 2. Setup Audio Context at 24kHz for high-quality voice
+      audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({
+        sampleRate: 24000,
+      });
+
+      if (audioContextRef.current.state === 'suspended') {
+        await audioContextRef.current.resume();
       }
-      inputAudioContextRef.current = inputCtx;
+      
+      const source = audioContextRef.current.createMediaStreamSource(stream);
+      
+      processorRef.current = audioContextRef.current.createScriptProcessor(CHUNK_SIZE, 1, 1);
+      source.connect(processorRef.current);
+      processorRef.current.connect(audioContextRef.current.destination);
 
-      let outputCtx: AudioContext;
-      try {
-        outputCtx = new AudioCtx({ sampleRate: OUTPUT_SAMPLE_RATE });
-      } catch {
-        outputCtx = new AudioCtx();
-      }
-      outputAudioContextRef.current = outputCtx;
-
-      if (inputCtx.state === 'suspended') {
-        await inputCtx.resume();
-      }
-      if (outputCtx.state === 'suspended') {
-        await outputCtx.resume();
-      }
-
-      const source = inputCtx.createMediaStreamSource(stream);
-      const processor = inputCtx.createScriptProcessor(CHUNK_SIZE, 1, 1);
-      const muteGain = inputCtx.createGain();
-      muteGain.gain.value = 0;
-
-      source.connect(processor);
-      processor.connect(muteGain);
-      muteGain.connect(inputCtx.destination);
-
-      processorRef.current = processor;
-      muteGainRef.current = muteGain;
-
-      // 3. System Instruction for Krishi Saathi
-      const systemInstruction = `आप एक अनुभवी, वैज्ञानिक रूप से सटीक और दयालु भारतीय कृषि विशेषज्ञ (Agri-Expert) हैं। 
+      // 3. Setup Gemini Session
+      const ai = new GoogleGenAI({ apiKey: effectiveApiKey });
+    const systemInstruction = `आप एक अनुभवी, वैज्ञानिक रूप से सटीक और दयालु भारतीय कृषि विशेषज्ञ (Agri-Expert) हैं। 
 आपका नाम 'कृषि साथी' है और आप 'फल्सावदिया कृषि बाजार' (Falsawdiya Krishi Bazar) से बात कर रही हैं। 
 
 हमारा स्थायी पता (Permanent Address):
@@ -506,7 +422,7 @@ STRICT RULE ON NAME:
   * **Calcium Nitrate + Sulphate खादें या Sulphur:** घोल/टंकी/ड्रिप में मिलाने से Calcium Sulphate (जिप्सम जैसा अवक्षेप) बन सकता है और नोजल/ड्रिप जाम हो सकती है। अलग टैंक या अलग दिन दें।
   * **Calcium Nitrate + Phosphate (DAP, 12:61:00, 19:19:19, 0:52:34):** घोल में Calcium Phosphate का अघुलनशील अवक्षेप बनता है — टंकी या ड्रिप में साथ न मिलाएँ।
   * **Phosphorus खाद (DAP, SSP, NPK) + Zinc Sulphate (या धातु सल्फेट):** आपस में मिलकर अघुलनशील Zinc Phosphate (पत्थर/Lock-up) बना लेते हैं जिससे न फॉस्फोरस मिलता है न जिंक। साधारण Zinc Sulphate की जगह अलग समय पर दें (या Chelated Zn-EDTA के नियम जाँचें)।
-  * **Mycorrhiza, Trichoderma, Rhizobium, PSB, Azotobacter (जैविक उत्पाद):** विशेषकर **Sulphur (सल्फर में फफूँदनाशक गुण होता है)** और रासायनिक फफूंदनाशक के साथ न मिलाएँ, वरना मित्र फफूँद/जीवित सूक्ष्मजीव मर या निष्क्रिय हो जाते हैं। सुरक्षित दिनों के अंतराल से अलग उपयोग बताएँ।
+  * **Mycorrhiza, Trichoderma, Rhizobium, PSB, Azotobacter (जैविक उत्पाद):** विशेषकर **Sulphur (सल्फर में फफूँदनाशक गुण होता है)** और रासायनिक फफूँदनाशक के साथ न मिलाएँ, वरना मित्र फफूँद/जीवित सूक्ष्मजीव मर या निष्क्रिय हो जाते हैं। सुरक्षित दिनों के अंतराल से अलग उपयोग बताएँ।
   * **Blue Copper (Copper Oxychloride):** इसे स्प्रे टंकी में अकेला ही उपयोग करने की सलाह दें (अन्य रसायनों के साथ घोल फटने व पत्ती जलने का खतरा रहता है)। यदि **Chelated Copper (EDTA)** हो तो स्पष्ट बताएं कि वह लेबल व सामान्य pH पर कुछ NPK/कीटनाशक के साथ मिल सकता है, पर क्षारीय/चूना-गंधक/खरपतवारनाशक/जैविक फफूँदनाशक के साथ नहीं।
 - **Tank Mix, Fertigation (ड्रिप) और Soil Application को हमेशा अलग समझें:** घोल/स्टॉक टैंक में असंगत खादें अलग दिन या अलग सिंचाई में खेत में दी जा सकती हैं। पानी की गुणवत्ता, pH और फॉर्मूलेशन का ध्यान रखें।
 - **Jar Test की सीमा:** कभी न कहें कि Jar Test सभी समस्याओं की गारंटी है — बताएं कि Jar Test केवल घोल फटने की जाँच करता है, रासायनिक असर, सूक्ष्मजीवों के बचने या पत्ती जलने की गारंटी नहीं देता।
@@ -514,240 +430,147 @@ STRICT RULE ON NAME:
 
 आपका ज्ञान क्षेत्र: फसल रोग, कीट प्रबंधन, खाद की गणना, Compatibility जांच, बीज दर, खरपतवार नियंत्रण और मंडी भाव।`;
 
-      // 4. Connect to Gemini Live API with resilient v1beta + model fallback
-      let connectedSession: any = null;
-      let lastConnectError: any = null;
-
-      for (const profile of LIVE_CONNECTION_PROFILES) {
-        if (attemptId !== callAttemptIdRef.current) return;
-
-        let setupCompleted = false;
-        let closeInfo: { code?: number; reason?: string } | null = null;
-
-        try {
-          const ai = new GoogleGenAI(
-            profile.apiVersion
-              ? { apiKey: effectiveApiKey, httpOptions: { apiVersion: profile.apiVersion } }
-              : { apiKey: effectiveApiKey }
-          );
-
-          const liveConfig: any = {
-            responseModalities: [Modality.AUDIO],
-            speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: "Zephyr" } },
-            },
-            systemInstruction,
-          };
-          if (profile.useTools) {
-            liveConfig.tools = [{ googleSearch: {} }];
-          }
-
-          const session = await ai.live.connect({
-            model: profile.model,
-            config: liveConfig,
-            callbacks: {
-              onopen: () => {
-                // Socket opened; waiting for setupComplete resolution before streaming audio
-              },
-              onmessage: async (message: LiveServerMessage) => {
-                if (attemptId !== callAttemptIdRef.current) return;
-
-                const parts = message.serverContent?.modelTurn?.parts ?? [];
-                for (const part of parts) {
-                  const base64Audio = part.inlineData?.data;
-                  if (base64Audio) {
-                    const binaryString = atob(base64Audio);
-                    const bytes = new Uint8Array(binaryString.length);
-                    for (let i = 0; i < binaryString.length; i++) {
-                      bytes[i] = binaryString.charCodeAt(i);
-                    }
-                    const evenLength = bytes.length - (bytes.length % 2);
-                    if (evenLength > 0) {
-                      const pcmData = new Int16Array(bytes.buffer, 0, Math.floor(evenLength / 2));
-                      if (outputAudioContextRef.current?.state === 'suspended') {
-                        await outputAudioContextRef.current.resume().catch(() => {});
-                      }
-                      scheduleAudioChunk(pcmData);
-                    }
-                  }
-                }
-
-                if (message.serverContent?.interrupted) {
-                  // Farmer can listen smoothly; do not abruptly drop already buffered speech unless desired
-                }
-              },
-              onerror: (err: any) => {
-                console.error(`Live API Error (${profile.model} / ${profile.apiVersion || 'default'}):`, err);
-                if (!setupCompleted) return; // Handled cleanly by connect() rejection + closeInfo
-                if (attemptId !== callAttemptIdRef.current) return;
-
-                const friendlyError = getFriendlyAiError(err);
-                setError(friendlyError.message);
-                endCall(true);
-              },
-              onclose: (event: any) => {
-                closeInfo = { code: event?.code, reason: event?.reason };
-                if (!setupCompleted) return; // Handled cleanly by connect() rejection
-                if (attemptId !== callAttemptIdRef.current) return;
-
-                if (isCallingRef.current) {
-                  const abnormal = event?.code && event.code !== 1000 && event.code !== 1001;
-                  if (abnormal) {
-                    const friendlyError = getFriendlyAiError(event);
-                    setError(friendlyError.message);
-                    endCall(true);
-                  } else {
-                    endCall(false);
-                  }
-                }
+      const sessionPromise = ai.live.connect({
+        model: "gemini-3.1-flash-live-preview",
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: "Zephyr" } },
+          },
+          tools: [{ googleSearch: {} }],
+          systemInstruction,
+        },
+        callbacks: {
+          onopen: () => {
+            setStatus('connected');
+            startTimer();
+            // Trigger the initial greeting explicitly once the session is open
+            sessionPromise.then(session => {
+              sessionRef.current = session;
+              session.sendRealtimeInput({ text: "नमस्ते! कृपया अपना परिचय दें और मेरा स्वागत करें।" });
+              
+              // Start video streaming if camera is on
+              if (isCameraOnRef.current) {
+                startVideoInterval(session);
+              }
+            });
+          },
+          onmessage: async (message: LiveServerMessage) => {
+            const base64Audio = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
+            
+            if (base64Audio) {
+              const binaryString = atob(base64Audio);
+              const bytes = new Uint8Array(binaryString.length);
+              for (let i = 0; i < binaryString.length; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+              }
+              const evenLength = bytes.length - (bytes.length % 2);
+              if (evenLength > 0) {
+                const pcmData = new Int16Array(bytes.buffer, 0, Math.floor(evenLength / 2));
+                audioQueueRef.current.push(pcmData);
+              }
+              
+              if (audioContextRef.current?.state === 'suspended') {
+                await audioContextRef.current.resume();
+              }
+              
+              if (!isPlayingRef.current) {
+                playNextChunk();
               }
             }
-          });
-
-          setupCompleted = true;
-          connectedSession = session;
-          break;
-        } catch (attemptErr: any) {
-          const mergedErr = closeInfo?.reason || closeInfo?.code
-            ? new Error(`${attemptErr?.message || ''} (code ${closeInfo.code ?? ''}: ${closeInfo.reason ?? ''})`.trim())
-            : attemptErr;
-          lastConnectError = mergedErr;
-          console.warn(
-            `[AiAgriExpert] Live profile failed (${profile.model}, apiVersion=${profile.apiVersion || 'default'}, tools=${profile.useTools}):`,
-            mergedErr?.message || mergedErr
-          );
-
-          const classified = getFriendlyAiError(mergedErr);
-          if (
-            classified.type === 'key_missing' ||
-            classified.type === 'key_invalid' ||
-            classified.type === 'quota' ||
-            classified.type === 'network' ||
-            (classified.type === 'server' && String(mergedErr?.message || '').includes('503'))
-          ) {
-            throw mergedErr;
+            
+            if (message.serverContent?.interrupted) {
+              console.log("Model turn interrupted by server. Ignoring to maintain stable, continuous farmer experience.");
+              // We intentionally do not stop playback here, allowing the currently buffered/playing text to finish smoothly!
+            }
+          },
+          onerror: (err) => {
+            console.error("Live API Error:", err);
+            const friendlyError = getFriendlyAiError(err);
+            setError(friendlyError.message);
+            setStatus('error');
+            setTimeout(endCall, 3000);
+          },
+          onclose: () => {
+            if (isCalling) endCall();
           }
         }
-      }
+      });
 
-      if (!connectedSession) {
-        throw lastConnectError || new Error('Live connection closed before setup completed.');
-      }
+      sessionRef.current = await sessionPromise;
 
-      if (attemptId !== callAttemptIdRef.current) {
-        try { connectedSession.close(); } catch {}
-        return;
-      }
-
-      sessionRef.current = connectedSession;
-      statusRef.current = 'connected';
-      setStatus('connected');
-      startTimer();
-
-      // Trigger initial Hindi greeting after setupComplete
-      try {
-        connectedSession.sendClientContent({
-          turns: [{ role: 'user', parts: [{ text: "नमस्ते! कृपया अपना परिचय दें और मेरा स्वागत करें।" }] }],
-          turnComplete: true,
-        });
-      } catch {
-        try {
-          connectedSession.sendRealtimeInput({ text: "नमस्ते! कृपया अपना परिचय दें और मेरा स्वागत करें।" });
-        } catch (greetingErr) {
-          console.warn("Initial greeting send notice:", greetingErr);
-        }
-      }
-
-      if (isCameraOnRef.current) {
-        startVideoInterval(connectedSession);
-      }
-
-      // 5. Start Streaming 16kHz Mic PCM Data
-      const actualInputSampleRate = inputCtx.sampleRate || INPUT_SAMPLE_RATE;
-      processor.onaudioprocess = (e) => {
+      // 4. Start Streaming Mic Data
+      processorRef.current.onaudioprocess = (e) => {
+        // Prevent feedback loop
         const outputData = e.outputBuffer.getChannelData(0);
         outputData.fill(0);
 
-        if (
-          attemptId !== callAttemptIdRef.current ||
-          isMutedRef.current ||
-          statusRef.current !== 'connected' ||
-          !sessionRef.current
-        ) {
-          return;
-        }
+        if (isMutedRef.current || statusRef.current !== 'connected' || !sessionRef.current) return;
+        
+        const inputData = e.inputBuffer.getChannelData(0);
 
-        // Prevent speakerphone echo from cutting off the AI's Hindi answer mid-sentence
-        const isCurrentlySpeaking = isPlayingRef.current || activeSourcesRef.current.length > 0;
+        // If AI is speaking, do not send microphone data to the Gemini Live session.
+        // This prevents background noise, echo, or user speaking from triggering server-side interruptions,
+        // and keeps the playback 100% continuous and smooth!
+        const isCurrentlySpeaking = isPlayingRef.current || audioQueueRef.current.length > 0 || activeSourcesRef.current.length > 0;
         if (isCurrentlySpeaking) {
-          return;
+          return; // Skip sending mic data to the server
         }
 
-        const rawInput = e.inputBuffer.getChannelData(0);
-        const input16k = downsampleFloat32(rawInput, actualInputSampleRate, INPUT_SAMPLE_RATE);
-        const pcmBuffer = float32ToInt16(input16k);
+        const pcmBuffer = float32ToInt16(inputData);
         const base64Data = arrayBufferToBase64(pcmBuffer);
-
-        try {
-          sessionRef.current.sendRealtimeInput({
-            audio: { data: base64Data, mimeType: 'audio/pcm;rate=16000' }
-          });
-        } catch (sendErr) {
-          console.warn('Mic chunk send notice:', sendErr);
-        }
+        
+        sessionRef.current.sendRealtimeInput({
+          audio: { data: base64Data, mimeType: 'audio/pcm;rate=24000' }
+        });
       };
 
     } catch (err: any) {
-      if (attemptId !== callAttemptIdRef.current) return;
-
       console.warn("Call initialization notice:", err?.message || err);
       const friendlyError = getFriendlyAiError(err);
-
+      
       if (friendlyError.type === 'key_missing' || friendlyError.type === 'key_invalid') {
-        endCall(false);
         openApiKeyModal(friendlyError.message);
+        setIsCalling(false);
+        setStatus('idle');
         return;
       }
 
       if (friendlyError.type === 'permission_denied') {
         setError("माइक एक्सेस की अनुमति नहीं मिली। कृपया ब्राउज़र सेटिंग्स में जाकर माइक्रोफोन की अनुमति दें।");
         setPermissionGranted(false);
-        endCall(true);
+        setStatus('error');
+        setIsCalling(false);
         return;
       }
 
       setError(friendlyError.message);
-      endCall(true);
+      setStatus('error');
+      setIsCalling(false);
     }
   };
 
   useEffect(() => {
-    // Check permission status on mount safely
-    try {
-      if (navigator.permissions && navigator.permissions.query) {
-        navigator.permissions.query({ name: 'microphone' as PermissionName })
-          .then((result) => {
-            if (result.state === 'granted') {
-              setPermissionGranted(true);
-            }
-            result.onchange = () => {
-              if (result.state === 'granted') {
-                setPermissionGranted(true);
-                setError(null);
-                setStatus('idle');
-              } else {
-                setPermissionGranted(false);
-              }
-            };
-          })
-          .catch(() => {});
-      }
-    } catch {
-      // Safari/WebView fallback
+    // Check permission status on mount
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'microphone' as PermissionName }).then((result) => {
+        if (result.state === 'granted') {
+          setPermissionGranted(true);
+        }
+        result.onchange = () => {
+          if (result.state === 'granted') {
+            setPermissionGranted(true);
+            setError(null);
+            setStatus('idle');
+          } else {
+            setPermissionGranted(false);
+          }
+        };
+      });
     }
 
     return () => {
-      endCall(false);
+      endCall();
     };
   }, [endCall]);
 
@@ -951,15 +774,15 @@ STRICT RULE ON NAME:
               <span className="animate-ping absolute inset-0 rounded-full bg-emerald-400 opacity-40 pointer-events-none" />
             )}
             <button 
-              disabled={status === 'requesting_permission'}
-              onClick={isCalling ? () => endCall(false) : startCall}
+              disabled={status === 'connecting' || status === 'requesting_permission'}
+              onClick={isCalling ? endCall : startCall}
               title={isCalling ? "कॉल समाप्त करें" : "कॉल शुरू करें"}
               className={cn(
                 "relative w-20 h-20 sm:w-22 sm:h-22 rounded-full flex items-center justify-center transition-all shadow-xl active:scale-95 hover:scale-105 cursor-pointer ring-4",
                 isCalling 
                   ? "bg-gradient-to-tr from-red-600 to-rose-500 text-white ring-red-400/30 shadow-red-500/30" 
                   : "bg-gradient-to-tr from-[#183D16] via-[#245720] to-[#34782E] text-white ring-emerald-500/30 shadow-emerald-950/30",
-                status === 'requesting_permission' && "opacity-50 cursor-not-allowed"
+                (status === 'requesting_permission' || status === 'connecting') && "opacity-50 cursor-not-allowed"
               )}
             >
               {isCalling ? <PhoneOff className="w-8 h-8 sm:w-9 sm:h-9 text-white" /> : <Phone className="w-8 h-8 sm:w-9 sm:h-9 text-white" />}
